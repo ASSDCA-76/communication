@@ -7,4 +7,7 @@ window.APP_CONFIG = {
   clientId: "8f86bf1d-45cc-4bad-a587-dd7db05bd5e6",
   // Dossier SharePoint qui contient communication.json, les médias, les demandes et les justificatifs
   dossierUrl: "https://assdca76200.sharepoint.com/sites/intradoc/Documents%20partages/Forms/AllItems.aspx?id=%2Fsites%2Fintradoc%2FDocuments%20partages%2FDirection%20communication%2FApplication%20communication"
+  ,
+  // Identifiant de l'application Meta (developers.facebook.com) pour les statistiques Facebook et Instagram
+  metaAppId: "1712658607057967"
 };

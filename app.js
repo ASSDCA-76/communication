@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 3;
+const APP_VERSION = 4;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -339,6 +339,7 @@ function normalize(d) {
   d = d || b;
   Object.keys(b).forEach(k => { if (d[k] == null) d[k] = b[k]; });
   ['marques', 'postes', 'budgets'].forEach(k => { if (d.reglages[k] == null) d.reglages[k] = b.reglages[k]; });
+  d.publications.forEach(p => { if (!p.manuel && !p.stats && (p.portee || p.interactions)) p.manuel = { portee: p.portee || '', interactions: p.interactions || '', migre: true }; });
   return d;
 }
 async function loadData() {
@@ -647,7 +648,7 @@ function vPublication() {
     <div class="col">
       <section class="card">${hd('Diffusion', null, null, ro ? '' : `<button class="btn sm" data-a="editPubMeta" data-id="${p.id}">${ic('edit', 14)}Modifier</button>`)}
         ${[['Date et heure', p.date ? fmtD(p.date) + (p.heure ? ' à ' + p.heure : '') : '—'], ['Canaux', (p.canaux || []).map(k => CANAUX[k][0]).join(' · ') || '—'], ['Rédaction', pname(p.redacteur) || '—'], ['Validation', validateur], ['Campagne', camp ? `<a href="#/campagne/${camp.id}">${esc(camp.nom)}</a>` : '—'], ['Demande liée', dem ? `<a href="#/demandes/${dem.id}">${esc(dem.titre)}</a>` : '—'], ['Coût', p.cout ? eur(p.cout) : '—']].map(([a, b]) => `<div class="kv"><span>${a}</span><b>${b}</b></div>`).join('')}
-        ${p.statut === 'pub' ? `<div class="kv"><span>Personnes touchées</span><b>${p.portee ? Number(p.portee).toLocaleString('fr-FR') : '—'}</b></div><div class="kv"><span>Interactions</span><b>${p.interactions ? Number(p.interactions).toLocaleString('fr-FR') : '—'}</b></div>` : ''}
+        ${Object.entries(p.stats || {}).map(([k, v]) => `<div class="kv"><span>${cchip(k, 16)} ${CANAUX[k][0]}</span><b>${(+v.portee || 0).toLocaleString('fr-FR')} pers. · ${(+v.interactions || 0).toLocaleString('fr-FR')} inter.${(p.liens || {})[k] ? ` <a href="${esc(p.liens[k])}" target="_blank" rel="noopener" aria-label="Voir le post">${ic('link', 13)}</a>` : ''}</b></div>`).join('')}${p.statut === 'pub' ? `<div class="kv"><span>Personnes touchées</span><b>${p.portee ? Number(p.portee).toLocaleString('fr-FR') : '—'}</b></div><div class="kv"><span>Interactions</span><b>${p.interactions ? Number(p.interactions).toLocaleString('fr-FR') : '—'}</b></div>` : ''}
       </section>
       <section class="card">${hd('Avant de valider', `${nChk}/${CHECKS.length}`, nChk === CHECKS.length ? '#067647' : '#B54708')}${CHECKS.map(([k, l]) => `<label class="cbrow"><input type="checkbox" class="check" data-chk="${k}" ${chk[k] ? 'checked' : ''} ${ro ? 'disabled' : ''}>${l}</label>`).join('')}</section>
       <section class="card">${hd('Échanges', (p.comments || []).length || null)}${(p.comments || []).map(c => `<div class="cmt">${av(c.par, 26)}<span><b>${esc(c.par)}</b> · <small>${esc(new Date(c.q).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }))}</small><br>${esc(c.t)}</span></div>`).join('') || '<p class="muted" style="margin:0;font-size:13px">Aucun échange pour le moment.</p>'}
@@ -807,12 +808,13 @@ function vStats() {
   const rts = D().retombees.filter(r => (r.date || '').startsWith(y));
   const byM = MOIS.map((m, i) => { const k = `${y}-${pad(i + 1)}`; const a = ps.filter(p => monthKey(p.date) === k); return { m, n: a.length, r: sum(a, p => +p.portee || 0) }; });
   const maxN = Math.max(1, ...byM.map(x => x.n));
-  const byC = Object.keys(CANAUX).map(k => { const a = ps.filter(p => (p.canaux || []).includes(k)); return { k, n: a.length, r: sum(a, p => +p.portee || 0), i: sum(a, p => +p.interactions || 0) }; }).filter(x => x.n);
+  const per = (p, k, f) => p.stats && p.stats[k] ? +p.stats[k][f] || 0 : (p.canaux || []).length === 1 ? +p[f] || 0 : 0;
+  const byC = Object.keys(CANAUX).map(k => { const a = ps.filter(p => (p.canaux || []).includes(k)); return { k, n: a.length, r: sum(a, p => per(p, k, 'portee')), i: sum(a, p => per(p, k, 'interactions')) }; }).filter(x => x.n);
   const byMq = D().reglages.marques.map(m => ({ m, n: ps.filter(p => p.marque === m.id).length })).filter(x => x.n);
   const top = ps.slice().sort((a, b) => (+b.interactions || 0) - (+a.interactions || 0)).filter(p => p.interactions).slice(0, 5);
   const years = [...new Set([today().slice(0, 4), ...D().publications.map(p => (p.date || '').slice(0, 4)).filter(Boolean)])].sort().reverse();
   return shell(`
-  <div class="pagehd"><div><h1>Statistiques</h1><p>Calculées à partir des résultats saisis sur les publications, la newsletter et la revue de presse</p></div><select class="fsel" data-f="annee" aria-label="Année">${opts(years.map(x => [x, x]), y)}</select></div>
+  <div class="pagehd"><div><h1>Statistiques</h1><p>Calculées à partir des résultats saisis sur les publications, la newsletter et la revue de presse</p></div><div class="chips">${Meta.on() && (D().reglages.meta || {}).pageId ? `<button class="btn" data-a="metaSync">${ic('refresh', 15)}Récupérer Facebook et Instagram</button>` : ''}<select class="fsel" data-f="annee" aria-label="Année">${opts(years.map(x => [x, x]), y)}</select></div></div>
   <div class="kpis">${kpi(ps.length, 'publications parues en ' + y)}${kpi(portee ? portee.toLocaleString('fr-FR') : '—', 'personnes touchées')}${kpi(inter ? inter.toLocaleString('fr-FR') : '—', 'interactions', portee && inter ? (inter * 100 / portee).toFixed(1).replace('.', ',') + ' % d\'engagement' : '')}${kpi(rts.length, 'retombées presse', nls.length ? 'newsletter : ' + Math.round(sum(nls, n => +n.ouverture || 0) / nls.length) + ' % d\'ouverture' : '')}</div>
   <div class="cgrid">
     <section class="card">${hd('Publications par mois')}<div class="vbars">${byM.map(x => `<div class="vb" title="${x.n} publication(s) · ${x.r.toLocaleString('fr-FR')} personnes"><span class="vv">${x.n || ''}</span><i style="height:${x.n * 100 / maxN}%"></i><span class="vl">${x.m}</span></div>`).join('')}</div></section>
@@ -820,7 +822,7 @@ function vStats() {
     <section class="card">${hd('Par marque')}${byMq.map(x => `<div class="obj"><div class="hd2"><span>${esc(x.m.nom)}</span><b>${x.n}</b></div>${bar(x.n * 100 / ps.length, x.m.couleur)}</div>`).join('') || '<p class="muted hempty">—</p>'}</section>
     <section class="card">${hd('Publications les plus engageantes')}${top.map(p => `<a class="row rowlink" data-a="openPub" data-id="${p.id}"><span class="cns">${(p.canaux || []).slice(0, 2).map(k => cchip(k, 18)).join('')}</span><span class="t"><b>${esc(p.titre)}</b><small>${fmtD(p.date)}</small></span><b>${(+p.interactions).toLocaleString('fr-FR')}</b></a>`).join('') || '<p class="muted hempty">Saisissez les résultats des publications parues pour voir ce classement.</p>'}</section>
   </div>
-  <p class="muted" style="margin:0;font-size:12.5px">Les chiffres des réseaux sociaux ne remontent pas automatiquement : saisissez-les depuis Meta Business Suite ou TikTok sur chaque publication (« Saisir les résultats »).</p>`, '<b>Statistiques</b>');
+  <p class="muted" style="margin:0;font-size:12.5px">${Meta.on() ? 'Facebook et Instagram : chiffres récupérés automatiquement (bouton ci-dessus ou Paramètres). TikTok et les autres canaux : à saisir sur chaque publication (« Saisir les résultats »).' : 'Les chiffres des réseaux sociaux se saisissent sur chaque publication (« Saisir les résultats »).'}</p>`, '<b>Statistiques</b>');
 }
 
 /* ---------- Budget ---------- */
@@ -883,11 +885,149 @@ function vParametres() {
       <p class="muted" style="margin:0;font-size:12.5px">${Object.values(ROLES).map(r => `<b>${r[0]}</b> : ${r[1]}`).join(' · ')}. Toute personne de l'ASSDCA ayant accès au dossier SharePoint peut faire une demande.</p></section>
     <section class="card">${hd('Validation par marque')}${d.reglages.marques.map(m => `<label class="kv"><span>${mchip(m.id, 1)}</span><select class="fsel" data-valid="${m.id}" ${adm ? '' : 'disabled'} aria-label="Validateur ${esc(m.nom)}">${personOpts(m.validateur, 'Tout le service communication')}</select></label>`).join('')}<p class="muted" style="margin:0;font-size:12.5px">La personne choisie valide les publications de la marque avant leur mise en ligne.</p></section>
     ${adm ? `<section class="card">${hd('Accès au dossier SharePoint', acc ? acc.length : null, null, `<button class="btn sm" data-a="refreshAcc">${ic('refresh', 14)}</button>`)}${!acc ? '<p class="muted hempty">Chargement…</p>' : acc.map(a => `<div class="row">${av(a.nom, 28)}<span class="t"><b>${esc(a.nom)}</b><small>${esc(a.email || (a.type === 'group' ? 'groupe' : a.type === 'link' ? 'lien de partage' : ''))}</small></span><span class="muted" style="font-size:12.5px">${a.roles.includes('owner') ? 'Propriétaire' : a.roles.includes('write') ? 'Modification' : 'Lecture'}</span></div>`).join('')}<p class="muted" style="margin:0;font-size:12.5px">Ajouter une personne lui ouvre automatiquement le dossier en modification. Les demandeurs doivent aussi pouvoir écrire pour déposer leurs demandes.</p></section>` : ''}
+    ${metaCard()}
     <section class="card">${hd('Postes budgétaires', d.reglages.postes.length, null, adm ? `<button class="btn sm" data-a="editPostes">${ic('edit', 14)}</button>` : '')}${d.reglages.postes.map(p => `<div class="kv"><span>${esc(p.nom)}</span><b class="muted" style="font-weight:400">${esc(p.desc || '')}</b></div>`).join('')}</section>
     <section class="card">${hd('Application')}${[['Version', APP_VERSION], ['Stockage', DEMO ? 'ce navigateur (démonstration)' : 'SharePoint · ' + DATA_FILE], ['Dernières modifications', d.historique.slice(0, 1).map(h => esc(h.par) + ' ' + esc(h.action) + ', le ' + new Date(h.q).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })).join('') || '—']].map(([a, b]) => `<div class="kv"><span>${a}</span><b>${b}</b></div>`).join('')}
       <p class="muted" style="margin:0;font-size:12.5px">Sur téléphone : ouvrez l'adresse dans le navigateur puis « Ajouter à l'écran d'accueil ». L'application se met à jour toute seule.</p></section>
     <section class="card">${hd('Historique')}${d.historique.slice(0, 12).map(h => `<div class="kv"><span>${esc(h.par)} ${esc(h.action)}</span><b class="muted" style="font-weight:400">${new Date(h.q).toLocaleDateString('fr-FR')}</b></div>`).join('') || '<p class="muted hempty">—</p>'}</section>
   </div>`, '<b>Paramètres</b>');
+}
+
+
+/* ---------- Facebook et Instagram (Meta Graph API) ---------- */
+const META_V = 'v23.0';
+const META_SCOPES = 'pages_show_list,pages_read_engagement,read_insights,instagram_basic,instagram_manage_insights';
+const META_KEY = 'assdca_com_meta';
+const appUrl = () => location.origin + location.pathname.replace(/index\.html$/, '');
+const Meta = {
+  on: () => !!CFG.metaAppId,
+  tok() { try { const t = JSON.parse(localStorage.getItem(META_KEY)); return t && t.exp > Date.now() + 60000 ? t.token : null; } catch (e) { return null; } },
+  login() {
+    sessionStorage.setItem('assdca_com_meta_back', location.hash || '#/parametres');
+    const st = 'meta' + uid();
+    sessionStorage.setItem('assdca_com_meta_state', st);
+    location.href = `https://www.facebook.com/${META_V}/dialog/oauth?client_id=${encodeURIComponent(CFG.metaAppId)}&redirect_uri=${encodeURIComponent(appUrl())}&response_type=token&scope=${META_SCOPES}&state=${st}`;
+  },
+  // Retour de Facebook : le jeton arrive dans l'adresse, on le range et on remet la page demandée
+  catchRedirect() {
+    const h = location.hash;
+    if (!/[#&](access_token|error)=/.test(h)) return false;
+    const q = new URLSearchParams(h.replace(/^#\/?/, ''));
+    const st = q.get('state') || '';
+    if (!st.startsWith('meta')) return false;
+    const ok = st === sessionStorage.getItem('assdca_com_meta_state');
+    if (ok && q.get('access_token')) localStorage.setItem(META_KEY, JSON.stringify({ token: q.get('access_token'), exp: Date.now() + (+q.get('expires_in') || 3600) * 1000 }));
+    S.metaMsg = !ok ? 'Connexion Facebook refusée : réessayez.' : q.get('error') ? 'Connexion Facebook annulée.' : '';
+    S.metaJust = ok && !!q.get('access_token');
+    history.replaceState(null, '', location.pathname + location.search + (sessionStorage.getItem('assdca_com_meta_back') || '#/parametres'));
+    return true;
+  },
+  logout() { localStorage.removeItem(META_KEY); },
+  async g(path, token) {
+    const t = token || this.tok();
+    if (!t) throw { code: 'metalogin', msg: 'Connexion Facebook expirée : reconnectez-vous.' };
+    const r = await fetch(`https://graph.facebook.com/${META_V}/${path}${path.includes('?') ? '&' : '?'}access_token=${encodeURIComponent(t)}`);
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.error) { const e = j.error || {}; if (e.code === 190) { this.logout(); throw { code: 'metalogin', msg: 'Connexion Facebook expirée : reconnectez-vous.' }; } throw { code: 'meta', msg: e.message || 'Erreur Facebook ' + r.status }; }
+    return j;
+  },
+  async pages() {
+    const r = await this.g('me/accounts?fields=id,name,access_token,instagram_business_account{id,username}&limit=100');
+    return r.data || [];
+  },
+  async list(path, max = 200, token) {
+    let out = [], next = path;
+    while (next && out.length < max) {
+      const r = next.startsWith('http') ? await (await fetch(next)).json() : await this.g(next, token);
+      if (r.error) throw { code: 'meta', msg: r.error.message };
+      out = out.concat(r.data || []); next = r.paging && r.paging.next;
+    }
+    return out;
+  },
+  async insight(id, metrics, token) {
+    // Les indicateurs changent selon les versions de Meta : on essaie dans l'ordre et on garde le premier qui répond
+    for (const m of metrics) {
+      try { const r = await this.g(`${id}/insights?metric=${m}`, token); const v = r.data && r.data[0] && r.data[0].values && r.data[0].values[0]; if (v && v.value != null) return +v.value || 0; } catch (e) { if (e.code === 'metalogin') throw e; }
+    }
+    return null;
+  }
+};
+const localDay = iso => isoDay(new Date(iso));
+const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+const sim = (a, b) => { const A = new Set(norm(a).split(' ').filter(w => w.length > 3)), B = new Set(norm(b).split(' ').filter(w => w.length > 3)); if (!A.size || !B.size) return 0; let n = 0; A.forEach(w => { if (B.has(w)) n++; }); return n / Math.min(A.size, B.size); };
+function recalcPub(p) {
+  const st = Object.values(p.stats || {}), m = p.manuel || {};
+  p.portee = st.reduce((a, x) => a + (+x.portee || 0), 0) + (+m.portee || 0) || '';
+  p.interactions = st.reduce((a, x) => a + (+x.interactions || 0), 0) + (+m.interactions || 0) || '';
+}
+// Associe chaque post récupéré à une publication : lien déjà saisi, sinon même jour et texte proche
+function matchPosts(pubs, posts, canal) {
+  const used = new Set(), out = [];
+  pubs.forEach(p => { const l = (p.liens || {})[canal]; if (!l) return; const po = posts.find(x => x.permalink && (x.permalink === l || l.includes(x.id.split('_').pop()) || x.permalink.includes(l.replace(/\/$/, '').split('/').pop()))); if (po) { used.add(po.id); out.push([p, po]); } });
+  pubs.forEach(p => {
+    if ((p.liens || {})[canal] || !p.date) return;
+    const cands = posts.filter(x => !used.has(x.id) && localDay(x.date) === p.date);
+    if (!cands.length) return;
+    const txt = ((p.textes || {})[canal] || Object.values(p.textes || {}).join(' ')) + ' ' + p.titre;
+    const best = cands.map(x => [x, sim(txt, x.text)]).sort((a, b) => b[1] - a[1])[0];
+    if (cands.length === 1 || best[1] >= 0.3) { used.add(best[0].id); out.push([p, best[0]]); }
+  });
+  return out;
+}
+async function metaSync(quiet) {
+  const cfg = D().reglages.meta || {};
+  if (!cfg.pageId) throw { msg: 'Choisissez d\'abord la Page Facebook dans Paramètres.' };
+  const page = (await Meta.pages()).find(x => x.id === cfg.pageId);
+  if (!page) throw { msg: 'Votre compte Facebook n\'a pas accès à la Page « ' + (cfg.pageName || '') + ' ».' };
+  const since = Math.floor((Date.now() - 400 * 864e5) / 1000);
+  const pubs = D().publications.filter(p => p.statut === 'pub');
+  const res = [];
+  if (!quiet) toast('Lecture des publications Facebook…');
+  const fb = (await Meta.list(`${page.id}/published_posts?fields=id,message,created_time,permalink_url,shares,reactions.summary(total_count).limit(0),comments.summary(total_count).limit(0)&since=${since}&limit=100`, 200, page.access_token))
+    .map(x => ({ id: x.id, date: x.created_time, text: x.message || '', permalink: x.permalink_url, inter: ((x.reactions && x.reactions.summary.total_count) || 0) + ((x.comments && x.comments.summary.total_count) || 0) + ((x.shares && x.shares.count) || 0) }));
+  for (const [p, po] of matchPosts(pubs.filter(p => (p.canaux || []).includes('facebook')), fb, 'facebook')) {
+    const reach = await Meta.insight(po.id, ['post_impressions_unique', 'post_total_media_view_unique'], page.access_token);
+    res.push([p.id, 'facebook', { portee: reach, interactions: po.inter, lien: po.permalink, maj: today() }]);
+  }
+  const ig = page.instagram_business_account;
+  if (ig) {
+    if (!quiet) toast('Lecture des publications Instagram…');
+    const im = (await Meta.list(`${ig.id}/media?fields=id,caption,timestamp,permalink,like_count,comments_count&limit=100`, 300, page.access_token))
+      .filter(x => new Date(x.timestamp) / 1000 > since)
+      .map(x => ({ id: x.id, date: x.timestamp, text: x.caption || '', permalink: x.permalink, inter: (x.like_count || 0) + (x.comments_count || 0) }));
+    for (const [p, po] of matchPosts(pubs.filter(p => (p.canaux || []).includes('instagram')), im, 'instagram')) {
+      const reach = await Meta.insight(po.id, ['reach', 'views'], page.access_token);
+      const tot = await Meta.insight(po.id, ['total_interactions'], page.access_token);
+      res.push([p.id, 'instagram', { portee: reach, interactions: tot != null ? tot : po.inter, lien: po.permalink, maj: today() }]);
+    }
+  }
+  await mutate(d => {
+    res.forEach(([id, canal, s]) => { const p = d.publications.find(x => x.id === id); if (!p) return; p.stats = p.stats || {}; p.stats[canal] = { portee: s.portee == null ? ((p.stats[canal] || {}).portee || 0) : s.portee, interactions: s.interactions, maj: s.maj }; p.liens = p.liens || {}; p.liens[canal] = s.lien; if (p.manuel && p.manuel.migre) delete p.manuel; recalcPub(p); });
+    d.reglages.meta = Object.assign({}, d.reglages.meta, { derniere: new Date().toISOString(), par: S.user.nom });
+  }, `a récupéré les statistiques Facebook et Instagram (${res.length} publication${res.length > 1 ? 's' : ''})`);
+  return res.length;
+}
+async function choosePage() {
+  const pages = await Meta.pages();
+  if (!pages.length) throw { msg: 'Ce compte Facebook ne gère aucune Page. Connectez-vous avec un compte qui a le contrôle total de la Page de l\'ASSDCA.' };
+  const save = pg => mutate(d => { d.reglages.meta = Object.assign({}, d.reglages.meta, { pageId: pg.id, pageName: pg.name, igId: pg.instagram_business_account ? pg.instagram_business_account.id : '', igUser: pg.instagram_business_account ? pg.instagram_business_account.username : '' }); }, `a relié la Page Facebook « ${pg.name} »`);
+  if (pages.length === 1) return save(pages[0]);
+  return new Promise(res => openForm({ title: 'Quelle Page Facebook ?', submit: 'Choisir', fields: [{ n: 'p', l: 'Page', t: 'select', o: pages.map(x => [x.id, x.name + (x.instagram_business_account ? ' · Instagram @' + x.instagram_business_account.username : '')]), full: 1 }], values: { p: (pages.find(x => /assdca|solidaire/i.test(x.name)) || pages[0]).id }, onSubmit: async v => { await save(pages.find(x => x.id === v.p)); res(); } }));
+}
+const metaErr = e => { if (e && e.code === 'metalogin') { render(); return { msg: e.msg }; } return e; };
+const metaActions = {
+  metaLogin: () => Meta.login(),
+  metaLogout: () => { Meta.logout(); render(); toast('Facebook déconnecté de cet appareil'); },
+  metaPage: () => act(async () => { try { await choosePage(); } catch (e) { throw metaErr(e); } }, 'Page Facebook enregistrée'),
+  metaSync: () => { if (!Meta.tok()) { Meta.login(); return; } act(async () => { try { const n = await metaSync(); S.metaRes = n; } catch (e) { throw metaErr(e); } }, '').then(() => { if (S.metaRes != null) toast(S.metaRes ? `Statistiques mises à jour pour ${S.metaRes} publication${S.metaRes > 1 ? 's' : ''}` : 'Aucune publication parue n\'a été retrouvée sur Facebook ou Instagram : ajoutez le lien du post dans la fiche.'); S.metaRes = null; }); }
+};
+function metaCard() {
+  if (!Meta.on()) return '';
+  const m = D().reglages.meta || {}, t = Meta.tok();
+  return `<section class="card">${hd('Facebook et Instagram')}
+    ${[['Compte Facebook', t ? '<span style="color:#067647">connecté sur cet appareil</span>' : 'non connecté'], ['Page', m.pageName ? esc(m.pageName) : '—'], ['Instagram', m.igUser ? '@' + esc(m.igUser) : (m.pageId ? 'aucun compte professionnel relié à la Page' : '—')], ['Dernière récupération', m.derniere ? new Date(m.derniere).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) + (m.par ? ' par ' + esc(m.par) : '') : '—']].map(([a, b]) => `<div class="kv"><span>${a}</span><b>${b}</b></div>`).join('')}
+    <div class="chips">${t ? `${isAdmin() ? `<button class="btn sm" data-a="metaPage">${m.pageId ? 'Changer de Page' : 'Choisir la Page'}</button>` : ''}${m.pageId ? `<button class="btn sm p" data-a="metaSync">${ic('refresh', 14)}Récupérer les statistiques</button>` : ''}<button class="btn sm" data-a="metaLogout">Déconnecter</button>` : `<button class="btn sm p" data-a="metaLogin">Connecter Facebook</button>`}</div>
+    <p class="muted" style="margin:0;font-size:12.5px">Connectez-vous avec un compte Facebook qui gère la Page de l'ASSDCA. Les publications parues sont retrouvées par leur date et leur texte, ou par le lien du post saisi dans la fiche. TikTok reste à saisir à la main.</p></section>`;
 }
 
 
@@ -1105,10 +1245,10 @@ const A = {
   refusePub: el => { const p = pubById(PID(el)); openForm({ title: 'Renvoyer pour correction', submit: 'Renvoyer', fields: [{ n: 't', l: 'Ce qu\'il faut revoir', t: 'textarea', rows: 4, req: 1, full: 1 }], onSubmit: v => editPub(p.id, x => { x.statut = 'revoir'; (x.comments = x.comments || []).push({ par: S.user.nom, q: new Date().toISOString(), t: 'À revoir : ' + v.t }); }, `a renvoyé « ${p.titre} » pour correction`, 'Renvoyée à la rédaction') }); },
   donePub: el => { const p = pubById(PID(el)); editPub(p.id, x => { x.statut = 'pub'; if (!x.date) x.date = today(); }, `a marqué « ${p.titre} » comme publiée`, 'Publiée : pensez à saisir les résultats dans quelques jours'); },
   backPub: el => { const p = pubById(PID(el)); editPub(p.id, x => { x.statut = 'redac'; }, `a repassé « ${p.titre} » en rédaction`, 'Repassée en rédaction'); },
-  resPub: el => { const p = pubById(PID(el)); openForm({ title: 'Résultats de la publication', fields: [{ n: 'portee', l: 'Personnes touchées (couverture)', t: 'number' }, { n: 'interactions', l: 'Interactions (réactions, commentaires, partages, clics)', t: 'number' }, { n: 'x', t: 'info', html: '<p class="muted" style="margin:0;font-size:13px">Chiffres à relever dans Meta Business Suite, TikTok ou LinkedIn, quelques jours après la publication.</p>' }], values: p, onSubmit: v => editPub(p.id, x => { x.portee = v.portee; x.interactions = v.interactions; }, `a saisi les résultats de « ${p.titre} »`, 'Résultats enregistrés') }); },
+  resPub: el => { const p = pubById(PID(el)); const auto = Object.entries(p.stats || {}).map(([k, v]) => `${CANAUX[k][0]} : ${(+v.portee || 0).toLocaleString('fr-FR')} personnes, ${(+v.interactions || 0).toLocaleString('fr-FR')} interactions (récupéré le ${fmtD(v.maj)})`).join('<br>'); openForm({ title: 'Résultats de la publication', fields: [...(auto ? [{ n: 'a', t: 'info', html: `<p style="margin:0;font-size:13px"><b>Récupéré automatiquement</b><br>${auto}</p>` }] : []), { n: 'portee', l: auto ? 'Personnes touchées sur les autres canaux (TikTok, site…)' : 'Personnes touchées (couverture)', t: 'number' }, { n: 'interactions', l: 'Interactions (réactions, commentaires, partages, clics)', t: 'number' }, { n: 'x', t: 'info', html: '<p class="muted" style="margin:0;font-size:13px">Pour les canaux non reliés : chiffres à relever dans TikTok, LinkedIn ou sur le site, quelques jours après la publication.</p>' }], values: p.manuel || {}, onSubmit: v => editPub(p.id, x => { x.manuel = { portee: v.portee, interactions: v.interactions }; recalcPub(x); }, `a saisi les résultats de « ${p.titre} »`, 'Résultats enregistrés') }); },
   delPub: el => { const p = pubById(PID(el)); if (confirm('Supprimer la publication « ' + p.titre + ' » ?')) act(async () => { await mutate(d => { d.publications = d.publications.filter(x => x.id !== p.id); }, `a supprimé la publication « ${p.titre} »`); go('#/publications'); }, 'Publication supprimée'); },
   pubCanaux: el => { const p = pubById(PID(el)); openForm({ title: 'Canaux de diffusion', fields: [{ n: 'canaux', l: 'Canaux', t: 'multi', o: canalOpts(), full: 1, req: 1 }], values: p, onSubmit: v => editPub(p.id, x => { x.canaux = v.canaux; x.textes = x.textes || {}; const src = Object.values(x.textes).find(t => t) || ''; v.canaux.forEach(k => { if (x.textes[k] == null) x.textes[k] = src; }); }, `a changé les canaux de « ${p.titre} »`) }); },
-  editPubMeta: el => { const p = pubById(PID(el)); openForm({ title: 'Diffusion', fields: [{ n: 'marque', l: 'Marque', t: 'select', o: D().reglages.marques.map(m => [m.id, m.nom]) }, { n: 'redacteur', l: 'Rédaction', t: 'select', html: personOpts(p.redacteur, 'Non attribuée') }, { n: 'date', l: 'Date', t: 'date' }, { n: 'heure', l: 'Heure', t: 'time' }, { n: 'campagne', l: 'Campagne', t: 'select', html: campOpts(p.campagne) }, { n: 'cout', l: 'Coût (€), ex. publicité sponsorisée', t: 'number' }], values: p, onSubmit: v => editPub(p.id, x => Object.assign(x, v), `a modifié la diffusion de « ${p.titre} »`, 'Enregistré') }); },
+  editPubMeta: el => { const p = pubById(PID(el)); openForm({ title: 'Diffusion', fields: [{ n: 'marque', l: 'Marque', t: 'select', o: D().reglages.marques.map(m => [m.id, m.nom]) }, { n: 'redacteur', l: 'Rédaction', t: 'select', html: personOpts(p.redacteur, 'Non attribuée') }, { n: 'date', l: 'Date', t: 'date' }, { n: 'heure', l: 'Heure', t: 'time' }, { n: 'campagne', l: 'Campagne', t: 'select', html: campOpts(p.campagne) }, { n: 'cout', l: 'Coût (€), ex. publicité sponsorisée', t: 'number' }, ...((p.canaux || []).includes('facebook') ? [{ n: 'lfb', l: 'Lien du post Facebook (une fois publié)', t: 'url', full: 1 }] : []), ...((p.canaux || []).includes('instagram') ? [{ n: 'lig', l: 'Lien du post Instagram (une fois publié)', t: 'url', full: 1 }] : [])], values: Object.assign({}, p, { lfb: (p.liens || {}).facebook || '', lig: (p.liens || {}).instagram || '' }), onSubmit: v => editPub(p.id, x => { const { lfb, lig, ...rest } = v; Object.assign(x, rest); x.liens = x.liens || {}; if (lfb !== undefined) x.liens.facebook = lfb; if (lig !== undefined) x.liens.instagram = lig; }, `a modifié la diffusion de « ${p.titre} »`, 'Enregistré') }); },
   copyFrom: el => { const p = pubById(PID(el)), tab = curTab(p); const src = (p.canaux || []).filter(k => k !== tab && ((p.textes || {})[k] || '').trim()); if (!src.length) { toast('Aucun autre canal n\'a encore de texte.', true); return; } openForm({ title: 'Reprendre le texte d\'un autre canal', submit: 'Reprendre', fields: [{ n: 'src', l: 'Canal', t: 'select', o: src.map(k => [k, CANAUX[k][0]]) }], onSubmit: v => editPub(p.id, x => { x.textes[tab] = x.textes[v.src]; }) }); },
   gabarit: el => { const p = pubById(PID(el)), tab = curTab(p); openForm({ title: 'Partir d\'un gabarit', submit: 'Utiliser', fields: [{ n: 'g', l: 'Gabarit', t: 'select', o: Object.entries(GABARITS).map(([k, v]) => [k, v[0]]) }, { n: 'x', t: 'info', html: '<p class="muted" style="margin:0;font-size:13px">Le texte actuel de ce canal sera remplacé.</p>' }], onSubmit: v => editPub(p.id, x => { x.textes[tab] = GABARITS[v.g][1]; }) }); },
   copyText: el => { const p = pubById(PID(el)); copy((p.textes || {})[curTab(p)] || '', 'Texte copié : collez-le dans ' + CANAUX[curTab(p)][0]); },
@@ -1214,6 +1354,7 @@ function search(q) {
   box.hidden = false;
 }
 
+Object.assign(A, metaActions);
 /* ---------- Événements ---------- */
 document.addEventListener('click', e => {
   const sm = e.target.closest('[data-sm]'); if (sm) S.sel.media = sm.dataset.sm;
@@ -1308,6 +1449,7 @@ function fatal(msg, detail) {
 
 /* ---------- Démarrage ---------- */
 async function start() {
+  if (Meta.on()) Meta.catchRedirect();
   S.route = parseRoute();
   checkUpdate();
   try {
@@ -1316,6 +1458,8 @@ async function start() {
     await loadData();
     if (S.route.name === 'demande') { location.replace('#/demandes'); S.route = parseRoute(); render(); demandeForm(); }
     else render();
+    if (S.metaMsg) toast(S.metaMsg, true);
+    if (S.metaJust) { S.metaJust = false; act(async () => { try { if (!(D().reglages.meta || {}).pageId) await choosePage(); if ((D().reglages.meta || {}).pageId) S.metaRes = await metaSync(); } catch (e) { throw metaErr(e); } }).then(() => { if (S.metaRes != null) toast(`Facebook connecté : statistiques mises à jour pour ${S.metaRes} publication${S.metaRes > 1 ? 's' : ''}`); S.metaRes = null; }); }
     if (!DEMO) store.backup({ date: new Date().toISOString(), par: S.user.nom, data: S.data }).catch(() => { /* au prochain passage */ });
   } catch (e) {
     console.error(e);
