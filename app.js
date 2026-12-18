@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 1;
+const APP_VERSION = 2;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */

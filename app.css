@@ -727,3 +727,19 @@ textarea.titlein{resize:none;field-sizing:content;line-height:1.25;font-family:M
 .kv>span{flex:none}
 .kv .fsel{min-width:0;flex:1 1 auto;max-width:62%}
 .addit{text-decoration:none}
+/* Rail : le menu ne s'écrase plus sur les écrans peu hauts */
+.rail{overflow:hidden}
+.rail>*{flex:none}
+.rail nav{flex:1 1 auto;min-height:0;overflow-y:auto;scrollbar-width:none;padding:2px 0}
+.rail nav::-webkit-scrollbar{display:none}
+.rail nav a{width:76px;min-height:58px;font-size:12px}
+.rfoot{margin-top:8px}
+@media (max-height:900px){
+  .rail{padding:10px 10px;gap:6px}
+  .rail .rlogo img{width:42px;height:42px;margin-bottom:4px}
+  .rail nav{gap:3px}
+  .rail nav a{min-height:50px;gap:3px}
+  .radd{margin-top:6px;width:52px;height:46px}
+  .rca{min-height:46px}
+  .rfoot{gap:6px}
+}
