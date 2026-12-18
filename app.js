@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 9;
+const APP_VERSION = 10;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -420,7 +420,7 @@ function hydrateThumbs() {
 const mthumb = (m, h = 110, cls = '') => { const mq = marque(m.marque); return `<div class="mth ${cls}" data-th="${m.id}" style="height:${h}px;background-color:${mq.couleur}"><span class="mi">${ic(m.type === 'video' ? 'video' : m.type === 'document' ? 'file' : 'image', 20)}</span><span class="ml">${esc(m.titre || m.name)}</span></div>`; };
 
 /* ---------- Coquille ---------- */
-const NAV = [['home', 'Accueil', 'home', '#/', 1], ['calendrier', 'Calendrier', 'cal', '#/calendrier', 0], ['publications', 'Publications', 'send', '#/publications', 0], ['medias', 'Médiathèque', 'image', '#/medias', 0], ['campagnes', 'Campagnes', 'flag', '#/campagnes', 1], ['presse', 'Presse', 'news', '#/presse', 1], ['newsletter', 'Newsletter', 'mail', '#/newsletter', 1], ['stats', 'Statistiques', 'chart', '#/stats', 1], ['budget', 'Budget', 'euro', '#/budget', 1]];
+const NAV = [['home', 'Accueil', 'home', '#/', 0], ['calendrier', 'Calendrier', 'cal', '#/calendrier', 0], ['publications', 'Publications', 'send', '#/publications', 0], ['medias', 'Médiathèque', 'image', '#/medias', 0], ['campagnes', 'Campagnes', 'flag', '#/campagnes', 1], ['presse', 'Presse', 'news', '#/presse', 1], ['newsletter', 'Newsletter', 'mail', '#/newsletter', 1], ['stats', 'Statistiques', 'chart', '#/stats', 1], ['budget', 'Budget', 'euro', '#/budget', 1]];
 const GROUPS = [['Au quotidien', ['home', 'calendrier', 'publications']], ['Ressources', ['medias', 'campagnes', 'presse', 'newsletter']], ['Pilotage', ['stats', 'budget']]];
 const SECT = { publication: 'publications', campagne: 'campagnes', newsletter: 'newsletter', charte: 'charte', parametres: 'parametres' };
 function shell(content, crumb) {
@@ -437,7 +437,7 @@ function shell(content, crumb) {
     <nav>${GROUPS.map(([g, ks]) => { const its = items.filter(x => ks.includes(x[0])); return its.length ? `<span class="sg">${g}</span>${its.map(x => item(x, 19)).join('')}` : ''; }).join('')}</nav>
     <div class="sfoot">
       <a href="#/charte" class="${sec === 'charte' ? 'on' : ''}" title="Charte et modèles">${ic('palette', 19)}<span>Charte</span></a>
-      <a href="#/parametres" class="${sec === 'parametres' ? 'on' : ''}" title="Paramètres">${ic('settings', 19)}<span>Paramètres</span></a>
+      ${isAdmin() ? `<a href="#/parametres" class="${sec === 'parametres' ? 'on' : ''}" title="Paramètres">${ic('settings', 19)}<span>Paramètres</span></a>` : ''}
       <button class="sme" data-a="logout" title="${esc(S.user.nom)} · ${DEMO ? 'effacer la démonstration' : 'se déconnecter'}">${av(S.user.nom, 30)}<span>${esc(S.user.nom)}</span></button>
     </div>
   </aside>
@@ -447,7 +447,7 @@ function shell(content, crumb) {
       <span class="crumb">${crumb || ''}</span>
       <div class="right">
         <label class="search">${ic('search', 16)}<input type="search" id="q" placeholder="Rechercher…" aria-label="Rechercher" autocomplete="off"><kbd class="hide-m">Ctrl K</kbd><div class="sresults" id="sres" hidden></div></label>
-        <a href="#/parametres" class="btn only-m" aria-label="Paramètres" style="padding:0 10px">${ic('settings', 18)}</a>
+        ${isAdmin() ? `<a href="#/parametres" class="btn only-m" aria-label="Paramètres" style="padding:0 10px">${ic('settings', 18)}</a>` : `<button class="btn only-m" data-a="logout" aria-label="Se déconnecter" style="padding:0 10px">${ic('logout', 18)}</button>`}
       </div>
     </header>
     <main class="content">${content}</main>
@@ -1355,7 +1355,7 @@ const PID = el => el.dataset.id;
 const A = {
   logout: () => { if (DEMO) { if (confirm('Effacer toutes les données de démonstration de ce navigateur ?')) store.logout(); } else if (confirm('Se déconnecter de l\'application ?')) store.logout(); },
   addMenu: () => addMenu(),
-  navMenu: () => { const com = isCom(); const l = NAV.filter(x => com || !x[4]).concat([['charte', 'Charte et modèles', 'palette', '#/charte'], ['parametres', 'Paramètres', 'settings', '#/parametres']]); openForm({ title: 'Menu', submit: 'Fermer', fields: [{ n: 'i', t: 'info', html: `<div class="addg">${l.map(([k, lab, i, h]) => `<a class="addit" href="${h}">${ic(i, 20)}<span><b>${lab}</b></span></a>`).join('')}</div>` }], onSubmit: () => {} }); },
+  navMenu: () => { const com = isCom(); const l = NAV.filter(x => com || !x[4]).concat([['charte', 'Charte et logos', 'palette', '#/charte']].concat(isAdmin() ? [['parametres', 'Paramètres', 'settings', '#/parametres']] : [])); openForm({ title: 'Menu', submit: 'Fermer', fields: [{ n: 'i', t: 'info', html: `<div class="addg">${l.map(([k, lab, i, h]) => `<a class="addit" href="${h}">${ic(i, 20)}<span><b>${lab}</b></span></a>`).join('')}${isAdmin() ? '' : `<button type="button" class="addit" data-a="logout">${ic('logout', 20)}<span><b>Se déconnecter</b></span></button>`}</div>` }], onSubmit: () => {} }); },
   fset: el => { S.filt[el.dataset.f] = el.dataset.v; render(); },
   calSel: el => { S.cal.sel = el.dataset.v; render(); },
   calMove: el => { const n = +el.dataset.v; if (!n) S.cal = { m: today().slice(0, 7), sel: today() }; else { const [y, m] = S.cal.m.split('-').map(Number); const d = new Date(y, m - 1 + n, 1); S.cal.m = isoDay(d).slice(0, 7); } render(); },
@@ -1493,6 +1493,7 @@ function render() {
   if (!S.loaded) return;
   let n = S.route.name;
   if (!isCom() && COM_ONLY.includes(n)) n = 'home';
+  if (n === 'parametres' && !isAdmin()) n = 'home';
   const views = { home: vHome, calendrier: vCalendrier, publications: vPublications, publication: vPublication, medias: vMedias, campagnes: vCampagnes, campagne: vCampagne, presse: vPresse, newsletter: S.route.id ? vNewsletter : vNewsletters, stats: vStats, budget: vBudget, charte: vCharte, parametres: vParametres };
   const a = document.activeElement;
   const keep = a && a.id === 'q' ? { v: a.value, s: a.selectionStart } : null;
