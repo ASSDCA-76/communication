@@ -770,3 +770,4 @@ textarea.titlein{resize:none;field-sizing:content;line-height:1.25;font-family:M
 .lg{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
 .tbl.bil td.n,.tbl.bil th.n{text-align:right;white-space:nowrap}
 .tbl.bil td:first-child{font-weight:600}
+.notice{display:flex;gap:10px;align-items:flex-start;background:#FEF3DC;color:#93370D;border-radius:12px;padding:12px 14px;font-size:13.5px;line-height:1.45}.notice .btn{margin-left:6px;vertical-align:middle}

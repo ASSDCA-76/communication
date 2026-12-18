@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 7;
+const APP_VERSION = 8;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -803,6 +803,9 @@ function budgetYear(y) {
 
 /* ---------- Statistiques et bilan annuel ---------- */
 const perC = (p, k, f) => p.stats && p.stats[k] ? +p.stats[k][f] || 0 : (p.canaux || []).length === 1 ? +p[f] || 0 : 0;
+function dataStart() { const ds = D().publications.filter(p => p.statut === 'pub' && p.date).map(p => p.date).sort(); return ds[0] || ''; }
+// Une année n'est comparable que si l'application contient ses données depuis janvier
+const covered = y => { const d0 = dataStart(); return !!d0 && d0 <= `${y}-01-31`; };
 function yearData(y) {
   const d = D();
   const ps = d.publications.filter(p => p.statut === 'pub' && (p.date || '').startsWith(y));
@@ -812,13 +815,12 @@ function yearData(y) {
   const rts = d.retombees.filter(r => (r.date || '').startsWith(y));
   const bd = budgetYear(y);
   return {
-    y, ps, n: ps.length, portee, inter, eng: portee ? inter * 100 / portee : null,
-    presse: rts.length, presPos: rts.filter(r => r.ton !== 'neg' && r.ton !== 'neutre').length,
-    communiques: d.communiques.filter(c => (c.date || '').startsWith(y)).length,
+    y, ps, ok: covered(y), n: ps.length, portee, inter, eng: portee ? inter * 100 / portee : null,
+    presse: rts.length, communiques: d.communiques.filter(c => (c.date || '').startsWith(y)).length,
     nl: nls.filter(n => n.statut === 'pub' || n.dateEnvoi).length, nlOuv: nlo.length ? sum(nlo, n => +n.ouverture || 0) / nlo.length : null,
     demandes: d.demandes.filter(x => (x.creeLe || '').startsWith(y)).length, livrees: d.demandes.filter(x => x.statut === 'livree' && (x.livreeLe || x.creeLe || '').startsWith(y)).length,
     campagnes: d.campagnes.filter(c => (c.debut || '').startsWith(y)).length,
-    prev: bd.prev, real: bd.real, cpp: portee && bd.real ? bd.real / portee : null,
+    prev: bd.prev, real: bd.real, cpp: portee && bd.real ? bd.real * 1000 / portee : null,
     mois: MOIS.map((m, i) => { const k = `${y}-${pad(i + 1)}`; const a = ps.filter(p => monthKey(p.date) === k); return { n: a.length, portee: sum(a, p => +p.portee || 0), inter: sum(a, p => +p.interactions || 0) }; }),
     canaux: Object.keys(CANAUX).map(k => { const a = ps.filter(p => (p.canaux || []).includes(k)); return { k, n: a.length, r: sum(a, p => perC(p, k, 'portee')), i: sum(a, p => perC(p, k, 'interactions')) }; }).filter(x => x.n)
   };
@@ -827,37 +829,57 @@ const evo = (a, b) => b ? Math.round((a - b) * 100 / b) : null;
 const evoTxt = (a, b, inv) => { const e = evo(a, b); if (e == null) return ''; const good = inv ? e <= 0 : e >= 0; return `<span style="color:${e === 0 || inv === 2 ? '#475467' : good ? '#067647' : '#B42318'}">${e > 0 ? '+' : ''}${e} %</span>`; };
 const nf = v => v == null ? '—' : Math.round(v).toLocaleString('fr-FR');
 const statYears = () => [...new Set([today().slice(0, 4), ...D().publications.map(p => (p.date || '').slice(0, 4)).filter(Boolean), ...D().depenses.map(x => (x.date || '').slice(0, 4)).filter(Boolean)])].sort().reverse();
+const pct1 = v => v == null ? '—' : v.toFixed(1).replace('.', ',') + ' %';
 const BILAN_ROWS = [
   ['Publications parues', x => x.n, nf], ['Personnes touchées', x => x.portee, nf], ['Interactions', x => x.inter, nf],
-  ['Taux d\'engagement', x => x.eng, v => v == null ? '—' : v.toFixed(1).replace('.', ',') + ' %'],
+  ['Taux d\'engagement (interactions / personnes touchées)', x => x.eng, pct1, 'pts'],
   ['Campagnes lancées', x => x.campagnes, nf], ['Demandes reçues des pôles', x => x.demandes, nf], ['Demandes livrées', x => x.livrees, nf],
   ['Communiqués de presse', x => x.communiques, nf], ['Retombées presse', x => x.presse, nf],
-  ['Newsletters envoyées', x => x.nl, nf], ['Ouverture moyenne newsletter', x => x.nlOuv, v => v == null ? '—' : Math.round(v) + ' %'],
-  ['Budget réalisé', x => x.real, v => eur(v), 2], ['Coût par personne touchée', x => x.cpp, v => v == null ? '—' : v.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €', 1]
+  ['Newsletters envoyées', x => x.nl, nf], ['Ouverture moyenne newsletter', x => x.nlOuv, v => v == null ? '—' : Math.round(v) + ' %', 'pts'],
+  ['Budget réalisé', x => x.real, v => eur(v), 2], ['Coût pour 1 000 personnes touchées', x => x.cpp, v => v == null ? '—' : v.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €', 1]
 ];
-function bilanTable(cols, cls = 'tbl') {
-  const last = cols[cols.length - 1], prev = cols[cols.length - 2];
-  return `<table class="${cls}"><thead><tr><th>Indicateur</th>${cols.map(c => `<th class="n">${c.y}</th>`).join('')}${prev ? `<th class="n">Évolution ${prev.y} → ${last.y}</th>` : ''}</tr></thead><tbody>${BILAN_ROWS.map(([l, f, fmt, inv]) => `<tr><td>${l}</td>${cols.map(c => `<td class="n">${fmt(f(c))}</td>`).join('')}${prev ? `<td class="n"><b>${f(last) != null && f(prev) != null ? evoTxt(f(last), f(prev), inv) || '—' : '—'}</b></td>` : ''}</tr>`).join('')}</tbody></table>`;
+// Évolution d'un indicateur : en % (ou en points pour un taux), seulement si les deux années sont comparables
+function evoCell(a, b, kind, color, ca, cb) {
+  if (!ca || !cb || a == null || b == null || !b) return '—';
+  const v = kind === 'pts' ? a - b : (a - b) * 100 / b;
+  const t = kind === 'pts' ? `${v > 0 ? '+' : ''}${v.toFixed(1).replace('.', ',')} pt` : `${v > 0 ? '+' : ''}${Math.round(v)} %`;
+  if (!color) return t;
+  const good = kind === 1 ? v <= 0 : v >= 0;
+  return `<span style="color:${Math.abs(v) < 0.5 || kind === 2 ? '#475467' : good ? '#067647' : '#B42318'}">${t}</span>`;
 }
+function bilanTable(cols, color) {
+  const last = cols[cols.length - 1], prev = cols[cols.length - 2];
+  const rows = BILAN_ROWS.filter(([, f]) => cols.some(c => f(c)));
+  const evoOk = prev && prev.ok && last.ok;
+  return `<table class="tbl bil"><thead><tr><th>Indicateur</th>${cols.map(c => `<th class="n">${c.y}</th>`).join('')}${prev ? `<th class="n">Évolution ${prev.y} → ${last.y}</th>` : ''}</tr></thead><tbody>${rows.map(([l, f, fmt, kind]) => `<tr><td>${l}</td>${cols.map(c => `<td class="n">${fmt(f(c))}</td>`).join('')}${prev ? `<td class="n"><b>${evoOk ? evoCell(f(last), f(prev), kind, color, true, true) : '—'}</b></td>` : ''}</tr>`).join('')}</tbody></table>`;
+}
+function coverNote(cols) {
+  const y = cols[cols.length - 1].y, y0 = String(+y - 1), d0 = dataStart();
+  if (covered(y0) || !d0 || d0 > `${y}-12-31`) return '';
+  return `Les années antérieures à ${d0.slice(0, 4) === y ? y : +d0.slice(0, 4) + 1} ne figurent pas : l'application ne contient les publications qu'à partir du ${fmtD(d0)}. Importez l'historique Facebook et Instagram sur 2 ou 3 ans pour les comparer.`;
+}
+const bilanCols = y => statYears().filter(x => x <= y).slice(0, 4).reverse().map(yearData).filter((c, i, a) => i === a.length - 1 || (c.ok && (c.n || c.real)));
 function vStats() {
   const y = S.filt.annee, y0 = String(+y - 1);
   const cur = yearData(y), old = yearData(y0);
   const years = statYears();
-  const cols = years.filter(x => x <= y).slice(0, 4).reverse().map(yearData);
+  const cols = bilanCols(y);
+  const cmpOk = cur.ok && old.ok;
   const met = S.sel.smet || 'n';
-  const mx = Math.max(1, ...cur.mois.map(m => m[met]), ...old.mois.map(m => m[met]));
+  const mx = Math.max(1, ...cur.mois.map(m => m[met]), ...(cur.ok && old.ok ? old.mois.map(m => m[met]) : []));
   const top = cur.ps.slice().sort((a, b) => (+b.interactions || 0) - (+a.interactions || 0)).filter(p => p.interactions).slice(0, 5);
   const byMq = D().reglages.marques.map(m => ({ m, n: cur.ps.filter(p => p.marque === m.id).length })).filter(x => x.n);
-  const k = (v, l, a, b, inv) => kpi(v, l, b ? evoTxt(a, b, inv) + ` <span class="muted" style="font-weight:400">vs ${y0}</span>` : '', '#1C1C68', '#475467');
+  const k = (v, l, a, b, inv) => kpi(v, l, cmpOk && b ? evoTxt(a, b, inv) + ` <span class="muted" style="font-weight:400">vs ${y0}</span>` : '', '#1C1C68', '#475467');
   return shell(`
   <div class="pagehd"><div><h1>Statistiques ${y}</h1><p>Bilan de l'année et comparaison avec ${y0}</p></div><div class="chips">${Meta.on() && (D().reglages.meta || {}).pageId ? `<button class="btn" data-a="metaSync">${ic('refresh', 15)}Récupérer Facebook et Instagram</button>` : ''}<button class="btn" data-a="printBilan">${ic('print', 15)}Imprimer le bilan</button><select class="fsel" data-f="annee" aria-label="Année">${opts(years.map(x => [x, x]), y)}</select></div></div>
   <div class="kpis">${k(cur.n, 'publications parues', cur.n, old.n)}${k(nf(cur.portee), 'personnes touchées', cur.portee, old.portee)}${k(nf(cur.inter), 'interactions', cur.inter, old.inter)}${k(cur.presse, 'retombées presse', cur.presse, old.presse)}</div>
-  <section class="card">${hd(`Mois par mois : ${y} et ${y0}`, null, null, `<div class="seg" style="min-width:300px">${[['n', 'Publications'], ['portee', 'Personnes'], ['inter', 'Interactions']].map(([a, l]) => `<button class="${met === a ? 'on' : ''}" data-a="smet" data-v="${a}">${l}</button>`).join('')}</div>`)}
-    <div class="vbars vcmp">${cur.mois.map((m, i) => `<div class="vb" title="${MOIS_L[i]} : ${nf(m[met])} en ${y}, ${nf(old.mois[i][met])} en ${y0}"><span class="vv">${m[met] ? nf(m[met]) : ''}</span><div class="pair"><i class="o" style="height:${old.mois[i][met] * 100 / mx}%"></i><i style="height:${m[met] * 100 / mx}%"></i></div><span class="vl">${MOIS[i]}</span></div>`).join('')}</div>
-    <div class="chips" style="font-size:12.5px;color:#475467"><span><i class="lg" style="background:#1C1C68"></i>${y}</span><span><i class="lg" style="background:#B8BCE0"></i>${y0}</span></div></section>
-  <section class="card">${hd('Bilan annuel comparé', null, null, `<span class="muted" style="font-size:12.5px">${cols.length > 1 ? cols.length + ' années' : 'les années précédentes apparaîtront ici (importez l\'historique Facebook et Instagram)'}</span>`)}<div class="tblw">${bilanTable(cols, 'tbl bil')}</div></section>
+  ${!cmpOk && old.n + cur.n ? `<div class="notice">${ic('alert', 18)}<span>${old.ok ? `${y} est incomplète dans l'application` : `${y0} est incomplète dans l'application (publications enregistrées à partir du ${fmtD(dataStart())})`} : les évolutions ne sont pas calculées. ${Meta.on() && (D().reglages.meta || {}).pageId ? '<button class="btn sm" data-a="metaImport">Importer l\'historique sur 2 ou 3 ans</button>' : 'Importez l\'historique Facebook et Instagram pour comparer les années.'}</span></div>` : ''}
+  <section class="card">${hd(cmpOk ? `Mois par mois : ${y} et ${y0}` : `Mois par mois : ${y}`, null, null, `<div class="seg" style="min-width:300px">${[['n', 'Publications'], ['portee', 'Personnes'], ['inter', 'Interactions']].map(([a, l]) => `<button class="${met === a ? 'on' : ''}" data-a="smet" data-v="${a}">${l}</button>`).join('')}</div>`)}
+    <div class="vbars vcmp">${cur.mois.map((m, i) => `<div class="vb" title="${MOIS_L[i]} : ${nf(m[met])} en ${y}, ${nf(old.mois[i][met])} en ${y0}"><span class="vv">${m[met] ? nf(m[met]) : ''}</span><div class="pair">${cmpOk ? `<i class="o" style="height:${old.mois[i][met] * 100 / mx}%"></i>` : ''}<i style="height:${m[met] * 100 / mx}%"></i></div><span class="vl">${MOIS[i]}</span></div>`).join('')}</div>
+    <div class="chips" style="font-size:12.5px;color:#475467"><span><i class="lg" style="background:#1C1C68"></i>${y}</span>${cmpOk ? `<span><i class="lg" style="background:#B8BCE0"></i>${y0}</span>` : ''}</div></section>
+  <section class="card">${hd('Bilan annuel comparé', null, null, `<span class="muted" style="font-size:12.5px">${cols.length > 1 ? cols.length + ' années' : 'les années précédentes apparaîtront ici'}</span>`)}<div class="tblw">${bilanTable(cols, true)}</div>${coverNote(cols) ? `<p class="muted" style="margin:0;font-size:12.5px">${coverNote(cols)}</p>` : ''}</section>
   <div class="cgrid">
-    <section class="card">${hd('Par canal en ' + y)}${cur.canaux.length ? `<div class="tblw"><table class="tbl"><thead><tr><th>Canal</th><th>Publ.</th><th>Personnes</th><th>Interactions</th><th>vs ${y0}</th></tr></thead><tbody>${cur.canaux.map(x => { const o = old.canaux.find(c => c.k === x.k); return `<tr><td>${cchip(x.k, 18)} ${CANAUX[x.k][0]}</td><td>${x.n}</td><td>${x.r ? nf(x.r) : '—'}</td><td>${x.i ? nf(x.i) : '—'}</td><td>${o ? evoTxt(x.r || x.n, o.r || o.n) || '—' : '<span class="muted">nouveau</span>'}</td></tr>`; }).join('')}</tbody></table></div>` : '<p class="muted hempty">Aucune publication parue cette année.</p>'}</section>
+    <section class="card">${hd('Par canal en ' + y)}${cur.canaux.length ? `<div class="tblw"><table class="tbl"><thead><tr><th>Canal</th><th>Publ.</th><th>Personnes</th><th>Interactions</th><th>vs ${y0}</th></tr></thead><tbody>${cur.canaux.map(x => { const o = old.canaux.find(c => c.k === x.k); return `<tr><td>${cchip(x.k, 18)} ${CANAUX[x.k][0]}</td><td>${x.n}</td><td>${x.r ? nf(x.r) : '—'}</td><td>${x.i ? nf(x.i) : '—'}</td><td>${!cmpOk ? '—' : o ? evoTxt(x.r || x.n, o.r || o.n) || '—' : '<span class="muted">nouveau</span>'}</td></tr>`; }).join('')}</tbody></table></div>` : '<p class="muted hempty">Aucune publication parue cette année.</p>'}</section>
     <section class="card">${hd('Par marque')}${byMq.map(x => `<div class="obj"><div class="hd2"><span>${esc(x.m.nom)}</span><b>${x.n}</b></div>${bar(x.n * 100 / cur.n, x.m.couleur)}</div>`).join('') || '<p class="muted hempty">—</p>'}</section>
     <section class="card">${hd('Publications les plus engageantes')}${top.map(p => `<a class="row rowlink" data-a="openPub" data-id="${p.id}"><span class="cns">${(p.canaux || []).slice(0, 2).map(k => cchip(k, 18)).join('')}</span><span class="t"><b>${esc(p.titre)}</b><small>${fmtD(p.date)}</small></span><b>${nf(+p.interactions)}</b></a>`).join('') || '<p class="muted hempty">Saisissez ou récupérez les résultats des publications parues pour voir ce classement.</p>'}</section>
   </div>
@@ -866,16 +888,17 @@ function vStats() {
 function printBilan() {
   const y = S.filt.annee, y0 = String(+y - 1);
   const cur = yearData(y), old = yearData(y0);
-  const cols = statYears().filter(x => x <= y).slice(0, 4).reverse().map(yearData);
-  const ev = (a, b) => { const e = evo(a, b); return e == null ? '' : ` (${e > 0 ? '+' : ''}${e} % par rapport à ${y0})`; };
+  const cols = bilanCols(y);
+  const cmp = cur.ok && old.ok && old.n > 0;
+  const ev = (a, b) => { if (!cmp || !b) return ''; const e = Math.round((a - b) * 100 / b); return ` (${e > 0 ? '+' : ''}${e} % par rapport à ${y0})`; };
   const top = cur.ps.slice().sort((a, b) => (+b.interactions || 0) - (+a.interactions || 0)).filter(p => p.interactions).slice(0, 5);
-  const plain = s => s.replace(/<[^>]+>/g, '');
+  const enCours = y === today().slice(0, 4);
   printDoc('Bilan communication ' + y, `<h1>Bilan de la communication ${y}</h1>
-  <p>En ${y}, l'ASSDCA a publié <b>${cur.n} contenus</b>${ev(cur.n, old.n)}, qui ont touché <b>${nf(cur.portee)} personnes</b>${ev(cur.portee, old.portee)} et suscité <b>${nf(cur.inter)} interactions</b>${ev(cur.inter, old.inter)}. ${cur.campagnes ? `${cur.campagnes} campagne${cur.campagnes > 1 ? 's ont été menées' : ' a été menée'}. ` : ''}${cur.presse ? `La presse a parlé de l'association ${cur.presse} fois. ` : ''}${cur.real ? `Le budget de communication réalisé s'élève à ${eur(cur.real)}${cur.prev ? ' pour un prévisionnel de ' + eur(cur.prev) : ''}.` : ''}</p>
-  <h1 style="font-size:13pt;margin-top:18px">Indicateurs comparés</h1>${plain(bilanTable(cols, '')).replace('<table class="">', '<table>')}
-  ${cur.canaux.length ? `<h1 style="font-size:13pt;margin-top:18px">Par canal</h1><table><thead><tr><th>Canal</th><th class="n">Publications</th><th class="n">Personnes touchées</th><th class="n">Interactions</th></tr></thead><tbody>${cur.canaux.map(x => `<tr><td>${CANAUX[x.k][0]}</td><td class="n">${x.n}</td><td class="n">${nf(x.r)}</td><td class="n">${nf(x.i)}</td></tr>`).join('')}</tbody></table>` : ''}
-  ${top.length ? `<h1 style="font-size:13pt;margin-top:18px">Publications les plus engageantes</h1><table><tbody>${top.map(p => `<tr><td>${fmtD(p.date)}</td><td>${esc(p.titre)}</td><td class="n">${nf(+p.interactions)} interactions</td></tr>`).join('')}</tbody></table>` : ''}
-  <p style="margin-top:14px;font-size:9.5pt;color:#475467">Sources : statistiques Facebook et Instagram récupérées automatiquement, chiffres saisis par le service communication pour les autres canaux. Situation au ${fmtD(today())}.</p>`);
+  <p>${enCours ? `Au ${fmtD(today())}, l'ASSDCA a publié` : `En ${y}, l'ASSDCA a publié`} <b>${cur.n} contenu${cur.n > 1 ? 's' : ''}</b>${ev(cur.n, old.n)}${cur.portee ? `, qui ont touché <b>${nf(cur.portee)} personnes</b>${ev(cur.portee, old.portee)}` : ''}${cur.inter ? ` et suscité <b>${nf(cur.inter)} interactions</b>${ev(cur.inter, old.inter)}` : ''}. ${cur.campagnes ? `${cur.campagnes} campagne${cur.campagnes > 1 ? 's ont été menées' : ' a été menée'}. ` : ''}${cur.presse ? `La presse a parlé de l'association ${cur.presse} fois. ` : ''}${cur.real ? `Le budget de communication réalisé s'élève à ${eur(cur.real)}${cur.prev ? ' pour un prévisionnel de ' + eur(cur.prev) : ''}.` : ''}</p>
+  ${cols.length > 1 ? `<h2>Indicateurs comparés</h2>` : `<h2>Indicateurs</h2>`}${bilanTable(cols, false)}${coverNote(cols) ? `<p class="note">${coverNote(cols).replace(/ Importez.*$/, '')}</p>` : ''}
+  ${cur.canaux.length ? `<h2>Par canal</h2><table><thead><tr><th>Canal</th><th class="n">Publications</th><th class="n">Personnes touchées</th><th class="n">Interactions</th></tr></thead><tbody>${cur.canaux.map(x => `<tr><td>${CANAUX[x.k][0]}</td><td class="n">${x.n}</td><td class="n">${nf(x.r)}</td><td class="n">${nf(x.i)}</td></tr>`).join('')}</tbody></table>` : ''}
+  ${top.length ? `<h2>Publications les plus engageantes</h2><table><thead><tr><th>Date</th><th>Publication</th><th class="n">Interactions</th></tr></thead><tbody>${top.map(p => `<tr><td>${fmtD(p.date)}</td><td>${esc(p.titre)}</td><td class="n">${nf(+p.interactions)}</td></tr>`).join('')}</tbody></table>` : ''}
+  <p class="note">Sources : statistiques Facebook et Instagram récupérées automatiquement, chiffres saisis par le service communication pour les autres canaux. Situation au ${fmtD(today())}.</p>`);
 }
 
 /* ---------- Budget ---------- */
@@ -1322,8 +1345,8 @@ function printDoc(title, body) {
   w.document.write(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>${esc(title)}</title><style>
   @page{size:A4;margin:16mm 18mm}body{font-family:'Open Sans',Arial,sans-serif;color:#101828;font-size:11pt;margin:0}
   .eh{display:flex;align-items:center;gap:14px;border-bottom:3px solid #1C1C68;padding-bottom:10px;margin-bottom:22px}.eh img{height:62px}.eh b{font-family:Montserrat,Arial,sans-serif;color:#1C1C68;font-size:13pt;display:block}.eh span{font-size:8.5pt;color:#475467}
-  h1{font-family:Montserrat,Arial,sans-serif;color:#1C1C68;font-size:16pt;margin:0 0 12px}p{line-height:1.55;margin:0 0 10px}table{border-collapse:collapse;width:100%;font-size:10pt}th,td{border-bottom:1px solid #E4E7EC;padding:6px 8px;text-align:left}th{background:#F1F4F4}td.n,th.n{text-align:right}tr.t td{font-weight:700;border-top:2px solid #1C1C68}
-  .ft{position:fixed;bottom:0;left:0;right:0;font-size:7.5pt;color:#475467;text-align:center;border-top:1px solid #E4E7EC;padding-top:5px}
+  h1{font-family:Montserrat,Arial,sans-serif;color:#1C1C68;font-size:16pt;margin:0 0 12px}h2{font-family:Montserrat,Arial,sans-serif;color:#1C1C68;font-size:12.5pt;margin:20px 0 8px}.note{font-size:9pt;color:#475467;margin-top:8px}table{page-break-inside:avoid}p{line-height:1.55;margin:0 0 10px}table{border-collapse:collapse;width:100%;font-size:10pt}th,td{border-bottom:1px solid #E4E7EC;padding:6px 8px;text-align:left}th{background:#F1F4F4}td.n,th.n{text-align:right}tr.t td{font-weight:700;border-top:2px solid #1C1C68}
+  .ft{margin-top:26px;font-size:7.5pt;color:#475467;text-align:center;border-top:1px solid #E4E7EC;padding-top:5px}
   </style></head><body><div class="eh"><img src="${logo}" alt=""><div><b>Association de Sauvetage et de Secourisme Dieppe Côte d'Albâtre</b><span>8 rue Léon Rogé, 76200 Dieppe · Secourir, Aider, Protéger</span></div></div>${body}
   <div class="ft">ASSDCA, association loi 1901 · SIRET 792 667 743 00035 · Agrément sécurité civile n° 76D-2014-03-ADSC</div><script>window.onload=()=>setTimeout(()=>window.print(),300)<\/script></body></html>`);
   w.document.close();
