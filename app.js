@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 8;
+const APP_VERSION = 9;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -324,15 +324,25 @@ const marque = id => D().reglages.marques.find(m => m.id === id) || { id, nom: i
 const person = id => D().personnes.find(p => p.id === id);
 const pname = id => { const p = person(id); return p ? p.nom : ''; };
 const me = () => D().personnes.find(p => (p.email || '').toLowerCase() === S.user.email) || null;
-const isCom = () => { const m = me(); return DEMO || !D().personnes.length || (m && (m.role === 'com' || m.role === 'admin')); };
+const isCom = () => { const m = me(); return DEMO || !D().personnes.length || !!(m && (m.role === 'com' || m.role === 'admin')); };
 const isAdmin = () => { const m = me(); return DEMO || !D().personnes.length || (m && m.role === 'admin'); };
-const canValidate = p => { if (isAdmin()) return true; const m = me(); const mq = marque(p.marque); return !!(m && (mq.validateur === m.id || (!mq.validateur && m.role === 'com'))); };
+// Approbation : chaque marque a sa liste d'approbateurs et sa règle (un seul suffit, ou tous)
+const approvers = mq => (mq.approbateurs || []).filter(id => person(id));
+const approvedBy = p => (p.approbations || []).map(a => a.par);
+const pendingApprovers = p => { const mq = marque(p.marque); const ap = approvers(mq); const done = approvedBy(p); return ap.filter(id => !done.includes(id)); };
+const approvalDone = p => { const mq = marque(p.marque); const ap = approvers(mq); if (!ap.length) return (p.approbations || []).length > 0; const done = approvedBy(p); return mq.regle === 'tous' ? ap.every(id => done.includes(id)) : ap.some(id => done.includes(id)); };
+const canValidate = p => { const m = me(); const ap = approvers(marque(p.marque)); if (approvedBy(p).includes(m ? m.id : 'demo')) return false; if (DEMO) return true; if (!m) return false; return ap.length ? ap.includes(m.id) : m.role === 'admin' || m.role === 'com'; };
+const approverNames = mq => { const ap = approvers(mq); return ap.length ? ap.map(pname).join(mq.regle === 'tous' ? ' et ' : ' ou ') : 'le service communication'; };
 const pubById = id => D().publications.find(p => p.id === id);
 
+function defCharte() {
+  return { couleurs: [{ nom: 'Bleu ASSDCA', hex: '#1C1C68' }, { nom: 'Blanc', hex: '#FFFFFF' }, { nom: 'Gris clair', hex: '#F1F4F4' }], titres: 'Montserrat', textes: 'Open Sans', logos: [], documents: [],
+    regles: ['Devise : Secourir, Aider, Protéger.', 'Écrire « Les Cadets de l\'ASSDCA » toujours en entier.', 'Ne plus mentionner l\'antenne de Rouen ni le prêt COVID.', 'Chiffres : uniquement ceux du référentiel SharePoint, jamais inventés.', 'Aucune donnée de victime ou de bénéficiaire identifiable.', 'Photos de mineurs : autorisation des parents obligatoire.', 'Boutiques : toujours l\'adresse et les horaires.'] };
+}
 function blank() {
   return {
     version: 1,
-    reglages: { marques: DEF_MARQUES.map(([id, nom, couleur, fond, ton]) => ({ id, nom, couleur, fond, ton, validateur: '' })), postes: DEF_POSTES.map(([id, nom, desc]) => ({ id, nom, desc })), budgets: {} },
+    reglages: { marques: DEF_MARQUES.map(([id, nom, couleur, fond, ton]) => ({ id, nom, couleur, fond, ton, approbateurs: [], regle: 'un' })), postes: DEF_POSTES.map(([id, nom, desc]) => ({ id, nom, desc })), budgets: {}, charte: defCharte() },
     personnes: [], publications: [], demandes: [], medias: [], campagnes: [], contacts: [], communiques: [], retombees: [], newsletters: [], depenses: [], historique: []
   };
 }
@@ -340,7 +350,10 @@ function normalize(d) {
   const b = blank();
   d = d || b;
   Object.keys(b).forEach(k => { if (d[k] == null) d[k] = b[k]; });
-  ['marques', 'postes', 'budgets'].forEach(k => { if (d.reglages[k] == null) d.reglages[k] = b.reglages[k]; });
+  ['marques', 'postes', 'budgets', 'charte'].forEach(k => { if (d.reglages[k] == null) d.reglages[k] = b.reglages[k]; });
+  d.reglages.marques.forEach(m => { if (!m.approbateurs) m.approbateurs = m.validateur ? [m.validateur] : []; delete m.validateur; if (!m.regle) m.regle = 'un'; });
+  d.personnes.forEach(p => { if (p.role === 'demandeur') p.role = 'approbateur'; });
+  const c = d.reglages.charte; ['logos', 'documents', 'couleurs', 'regles'].forEach(k => { if (!c[k]) c[k] = defCharte()[k]; });
   d.publications.forEach(p => { if (!p.manuel && !p.stats && (p.portee || p.interactions)) p.manuel = { portee: p.portee || '', interactions: p.interactions || '', migre: true }; });
   return d;
 }
@@ -396,31 +409,31 @@ const thumbs = new Map();
 function hydrateThumbs() {
   document.querySelectorAll('[data-th]').forEach(el => {
     const id = el.dataset.th;
-    const m = D().medias.find(x => x.id === id);
+    const m = D().medias.find(x => x.id === id) || D().reglages.charte.logos.find(x => x.id === id) || D().reglages.charte.documents.find(x => x.id === id);
     if (!m) return;
     const put = url => { if (url) { el.style.backgroundImage = `url("${url}")`; el.classList.add('has'); } };
     if (thumbs.has(id)) return put(thumbs.get(id));
     thumbs.set(id, '');
-    store.thumb(m).then(u => { thumbs.set(id, u || ''); document.querySelectorAll(`[data-th="${id}"]`).forEach(x => { if (u) { x.style.backgroundImage = `url("${u}")`; x.classList.add('has'); } }); }).catch(() => {});
+    (m.type === 'logo' && !DEMO ? store.blob(m).then(b => b ? URL.createObjectURL(b) : store.thumb(m)) : store.thumb(m)).then(u => { thumbs.set(id, u || ''); document.querySelectorAll(`[data-th="${id}"]`).forEach(x => { if (u) { x.style.backgroundImage = `url("${u}")`; x.classList.add('has'); } }); }).catch(() => {});
   });
 }
 const mthumb = (m, h = 110, cls = '') => { const mq = marque(m.marque); return `<div class="mth ${cls}" data-th="${m.id}" style="height:${h}px;background-color:${mq.couleur}"><span class="mi">${ic(m.type === 'video' ? 'video' : m.type === 'document' ? 'file' : 'image', 20)}</span><span class="ml">${esc(m.titre || m.name)}</span></div>`; };
 
 /* ---------- Coquille ---------- */
-const NAV = [['home', 'Accueil', 'home', '#/', 1], ['calendrier', 'Calendrier', 'cal', '#/calendrier', 0], ['publications', 'Publications', 'send', '#/publications', 1], ['demandes', 'Demandes', 'inbox', '#/demandes', 0], ['medias', 'Médiathèque', 'image', '#/medias', 0], ['campagnes', 'Campagnes', 'flag', '#/campagnes', 1], ['presse', 'Presse', 'news', '#/presse', 1], ['newsletter', 'Newsletter', 'mail', '#/newsletter', 1], ['stats', 'Statistiques', 'chart', '#/stats', 1], ['budget', 'Budget', 'euro', '#/budget', 1]];
-const GROUPS = [['Au quotidien', ['home', 'calendrier', 'publications', 'demandes']], ['Ressources', ['medias', 'campagnes', 'presse', 'newsletter']], ['Pilotage', ['stats', 'budget']]];
+const NAV = [['home', 'Accueil', 'home', '#/', 1], ['calendrier', 'Calendrier', 'cal', '#/calendrier', 0], ['publications', 'Publications', 'send', '#/publications', 0], ['medias', 'Médiathèque', 'image', '#/medias', 0], ['campagnes', 'Campagnes', 'flag', '#/campagnes', 1], ['presse', 'Presse', 'news', '#/presse', 1], ['newsletter', 'Newsletter', 'mail', '#/newsletter', 1], ['stats', 'Statistiques', 'chart', '#/stats', 1], ['budget', 'Budget', 'euro', '#/budget', 1]];
+const GROUPS = [['Au quotidien', ['home', 'calendrier', 'publications']], ['Ressources', ['medias', 'campagnes', 'presse', 'newsletter']], ['Pilotage', ['stats', 'budget']]];
 const SECT = { publication: 'publications', campagne: 'campagnes', newsletter: 'newsletter', charte: 'charte', parametres: 'parametres' };
 function shell(content, crumb) {
   const n = S.route.name, sec = SECT[n] || n;
   const com = isCom();
-  const nb = { demandes: D().demandes.filter(d => d.statut === 'nouvelle').length, home: com ? D().publications.filter(p => p.statut === 'valid' && canValidate(p)).length : 0 };
+  const nb = { home: D().publications.filter(p => p.statut === 'valid' && canValidate(p)).length };
   const items = NAV.filter(x => com || !x[4]);
   const item = ([k, l, i, h], s) => `<a href="${h}" class="${sec === k ? 'on' : ''}" title="${l}">${ic(i, s)}<span>${l}</span>${nb[k] ? `<span class="badge">${nb[k]}</span>` : ''}</a>`;
-  const mob = com ? [items[0], items[2], items[3]] : items.slice(0, 3);
+  const mob = items.slice(0, 3);
   return `<div class="shell">
   <aside class="side" aria-label="Navigation principale">
     <a href="#/" class="sbrand" title="Accueil"><img src="logo.png" alt="Logo ASSDCA"><span><b>ASSDCA</b><small>Communication</small></span></a>
-    <button class="sadd" data-a="addMenu" title="Créer une publication, une demande, un média…">${ic('plus', 20)}<span>Créer</span></button>
+    <button class="sadd" data-a="addMenu" title="Créer une publication, une campagne, un média…">${ic('plus', 20)}<span>Créer</span></button>
     <nav>${GROUPS.map(([g, ks]) => { const its = items.filter(x => ks.includes(x[0])); return its.length ? `<span class="sg">${g}</span>${its.map(x => item(x, 19)).join('')}` : ''; }).join('')}</nav>
     <div class="sfoot">
       <a href="#/charte" class="${sec === 'charte' ? 'on' : ''}" title="Charte et modèles">${ic('palette', 19)}<span>Charte</span></a>
@@ -445,7 +458,7 @@ function shell(content, crumb) {
 function addMenu() {
   const com = isCom();
   const b = (a, i, l, sub) => `<button type="button" class="addit" data-a="${a}">${ic(i, 20)}<span><b>${l}</b><small>${sub}</small></span></button>`;
-  openForm({ title: 'Créer', submit: 'Fermer', fields: [{ n: 'i', t: 'info', html: `<div class="addg">${com ? b('newPub', 'send', 'Une publication', 'post, article, affiche, spot…') : ''}${b('newDemande', 'inbox', 'Une demande', 'au service communication')}${b('newMedia', 'image', 'Des médias', 'photos, vidéos, logos')}${com ? b('newCampagne', 'flag', 'Une campagne', 'avec objectifs et budget') + b('newDepense', 'euro', 'Une dépense', 'devis, facture') + b('newCommunique', 'news', 'Un communiqué', 'de presse') : ''}</div>` }], onSubmit: () => {} });
+  openForm({ title: 'Créer', submit: 'Fermer', fields: [{ n: 'i', t: 'info', html: `<div class="addg">${com ? b('newPub', 'send', 'Une publication', 'post, article, affiche, spot…') : ''}${b('newMedia', 'image', 'Des médias', 'photos, vidéos')}${com ? b('newCampagne', 'flag', 'Une campagne', 'avec objectifs et budget') + b('newDepense', 'euro', 'Une dépense', 'devis, facture') + b('newCommunique', 'news', 'Un communiqué', 'de presse') : ''}</div>` }], onSubmit: () => {} });
 }
 
 /* ---------- Formulaire générique ---------- */
@@ -531,11 +544,11 @@ function pubCard(p, btns) {
 }
 function vHome() {
   const d = D(), prenom = (S.user.nom || '').split(' ')[0];
-  if (!isCom()) return vHomeDemandeur(prenom);
   const mk = today().slice(0, 7);
   const mois = d.publications.filter(p => p.statut === 'pub' && monthKey(p.date) === mk);
   const aval = d.publications.filter(p => p.statut === 'valid' && canValidate(p)).sort((a, b) => (a.date || '9').localeCompare(b.date || '9'));
-  const dem = d.demandes.filter(x => x.statut === 'nouvelle').sort((a, b) => (a.pour || '9').localeCompare(b.pour || '9'));
+  const encours = d.publications.filter(p => ['valid', 'revoir', 'redac'].includes(p.statut) && (isCom() || p.statut === 'valid')).sort((a, b) => (a.date || '9').localeCompare(b.date || '9'));
+  const com = isCom();
   const auj = d.publications.filter(p => p.date === today()).sort((a, b) => (a.heure || '').localeCompare(b.heure || ''));
   const portee = mois.reduce((a, p) => a + (Number(p.portee) || 0), 0);
   const y = S.filt.annee, bud = budgetYear(y);
@@ -543,19 +556,14 @@ function vHome() {
   const days7 = [...Array(7)].map((_, i) => addDays(today(), i));
   const week = days7.map(dt => { const ps = d.publications.filter(p => p.date === dt); return `<div class="wd"><span class="wdh">${JOURS[parseD(dt).getDay()].slice(0, 3)}. ${parseD(dt).getDate()}</span>${ps.map(p => `<a class="wev" data-a="openPub" data-id="${p.id}" style="--c:${marque(p.marque).couleur}"><span class="cns">${(p.canaux || []).slice(0, 3).map(c => cchip(c, 16)).join('')}</span><span>${esc(p.titre)}</span></a>`).join('') || '<span class="muted" style="font-size:12px">—</span>'}</div>`; }).join('');
   return shell(`
-  <div class="pagehd"><div><h1>Bonjour ${esc(prenom)}</h1><p>${esc(fmtLong(today()))}</p></div><button class="btn p" data-a="newPub">${ic('plus', 16)}Nouvelle publication</button></div>
-  <div class="kpis">${kpi(mois.length, 'publications parues ce mois', '')}${kpi(portee ? portee.toLocaleString('fr-FR') : '—', 'personnes touchées ce mois', portee ? 'd\'après les résultats saisis' : 'résultats à saisir', '#1C1C68', '#475467')}${kpi(dem.length, 'demandes à traiter', dem.length ? 'à prendre en charge' : 'tout est traité', dem.length ? '#B42318' : '#1C1C68', dem.length ? '#B42318' : '#067647')}${kpi(bud.prev ? Math.round((bud.real + bud.eng) * 100 / bud.prev) + ' %' : '—', 'du budget ' + y + ' consommé', bud.prev ? eur(bud.prev - bud.real - bud.eng) + ' disponibles' : 'budget à saisir', '#1C1C68', bud.prev - bud.real - bud.eng < 0 ? '#B42318' : '#067647')}</div>
+  <div class="pagehd"><div><h1>Bonjour ${esc(prenom)}</h1><p>${esc(fmtLong(today()))}</p></div>${com ? `<button class="btn p" data-a="newPub">${ic('plus', 16)}Nouvelle publication</button>` : ''}</div>
+  <div class="kpis">${kpi(mois.length, 'publications parues ce mois', '')}${kpi(portee ? portee.toLocaleString('fr-FR') : '—', 'personnes touchées ce mois', portee ? 'd\'après les résultats saisis' : 'résultats à saisir', '#1C1C68', '#475467')}${kpi(aval.length, com ? 'publications à valider par vous' : 'publications à approuver', aval.length ? 'en attente de votre approbation' : 'rien en attente', aval.length ? '#B54708' : '#1C1C68', aval.length ? '#B54708' : '#067647')}${!com ? '' : kpi(bud.prev ? Math.round((bud.real + bud.eng) * 100 / bud.prev) + ' %' : '—', 'du budget ' + y + ' consommé', bud.prev ? eur(bud.prev - bud.real - bud.eng) + ' disponibles' : 'budget à saisir', '#1C1C68', bud.prev - bud.real - bud.eng < 0 ? '#B42318' : '#067647')}</div>
   <div class="hgrid3">
-    <section class="card">${hd('À valider', aval.length, '#B54708')}${aval.slice(0, 3).map(p => pubCard(p, `<button class="btn p sm" data-a="validPub" data-id="${p.id}">Valider</button><button class="btn sm" data-a="openPub" data-id="${p.id}">Ouvrir</button>`)).join('') || '<p class="muted hempty">Rien à valider.</p>'}${aval.length > 3 ? '<a href="#/publications" class="more">Tout voir</a>' : ''}</section>
-    <section class="card">${hd('Nouvelles demandes', dem.length, '#B42318', '<a href="#/demandes" class="more">Demandes</a>')}${dem.slice(0, 5).map(x => `<a class="row rowlink" href="#/demandes/${x.id}"><span class="t"><b>${esc(x.titre)}</b><small>${esc(x.demandeur || '')}${x.pole ? ' · ' + esc(x.pole) : ''}</small></span><span class="${x.pour && x.pour <= addDays(today(), 14) ? 'late' : 'muted'}" style="font-size:12.5px">${x.pour ? 'pour le ' + fmtDs(x.pour) : 'sans date'}</span></a>`).join('') || '<p class="muted hempty">Aucune nouvelle demande.</p>'}</section>
+    <section class="card">${hd(com ? 'À valider' : 'À approuver', aval.length, '#B54708')}${aval.slice(0, 3).map(p => pubCard(p, `<button class="btn p sm" data-a="validPub" data-id="${p.id}">Approuver</button><button class="btn sm" data-a="openPub" data-id="${p.id}">Ouvrir</button>`)).join('') || '<p class="muted hempty">Rien à approuver.</p>'}${aval.length > 3 ? '<a href="#/publications" class="more">Tout voir</a>' : ''}</section>
+    <section class="card">${hd('En préparation', encours.length, null, '<a href="#/publications" class="more">Publications</a>')}${encours.slice(0, 5).map(p => `<a class="row rowlink" data-a="openPub" data-id="${p.id}"><span class="t"><b>${esc(p.titre)}</b><small>${esc(marque(p.marque).nom)}${p.date ? ' · pour le ' + fmtDs(p.date) : ''}</small></span>${pst(p.statut)}</a>`).join('') || '<p class="muted hempty">Rien en préparation.</p>'}</section>
     <section class="card">${hd('Aujourd\'hui')}${auj.map(p => `<a class="row rowlink" data-a="openPub" data-id="${p.id}"><b class="hr">${esc(p.heure || '—')}</b>${(p.canaux || []).slice(0, 2).map(c => cchip(c)).join('')}<span class="t"><b>${esc(p.titre)}</b></span>${pst(p.statut)}</a>`).join('') || '<p class="muted hempty">Rien de prévu aujourd\'hui.</p>'}${lateP.length ? `<p class="late" style="margin:8px 0 0;font-size:13px">${lateP.length} publication${lateP.length > 1 ? 's' : ''} en retard sur sa date.</p>` : ''}</section>
   </div>
   <section class="card">${hd('Les 7 prochains jours', null, null, '<a href="#/calendrier" class="more">Calendrier complet</a>')}<div class="week">${week}</div></section>`, '<b>Accueil</b>');
-}
-function vHomeDemandeur(prenom) {
-  const mine = D().demandes.filter(x => (x.email || '').toLowerCase() === S.user.email).sort((a, b) => (b.creeLe || '').localeCompare(a.creeLe || ''));
-  return shell(`<div class="pagehd"><div><h1>Bonjour ${esc(prenom)}</h1><p>Besoin d'une affiche, d'un post, d'un article ou de photos ? Faites une demande au service communication.</p></div><button class="btn p" data-a="newDemande">${ic('plus', 16)}Faire une demande</button></div>
-  <section class="card">${hd('Mes demandes', mine.length)}${mine.map(x => `<a class="row rowlink" href="#/demandes/${x.id}"><span class="t"><b>${esc(x.titre)}</b><small>envoyée le ${fmtD(x.creeLe)}${x.pour ? ' · pour le ' + fmtD(x.pour) : ''}</small></span>${pill(DSTAT[x.statut])}</a>`).join('') || empty('Vous n\'avez pas encore fait de demande.')}</section>`, '<b>Accueil</b>');
 }
 
 /* ---------- Calendrier éditorial ---------- */
@@ -598,7 +606,7 @@ function vPublications() {
   const f = S.filt;
   const ps = D().publications.filter(p => !f.marque || p.marque === f.marque);
   const cols = [['idee', ['idee']], ['redac', ['redac', 'revoir']], ['valid', ['valid']], ['prog', ['prog']], ['pub', ['pub']]];
-  const card = p => `<div class="kc" draggable="${isCom()}" data-drag="${p.id}" data-a="openPub" data-id="${p.id}">${p.statut === 'revoir' ? pst('revoir') : ''}${p.statut === 'valid' ? `<span class="vby">Validation : ${esc(pname(marque(p.marque).validateur) || 'service com')}</span>` : ''}<b>${esc(p.titre)}</b><span class="cns">${(p.canaux || []).map(c => cchip(c, 18)).join('')}</span><div class="ln">${mchip(p.marque, 1)}<span style="display:flex;align-items:center;gap:6px">${p.redacteur ? av(p.redacteur, 20) : ''}<span class="${late(p) ? 'late' : ''}">${p.date ? fmtDs(p.date) + (p.heure ? ' ' + p.heure : '') : '—'}</span></span></div></div>`;
+  const card = p => `<div class="kc" draggable="${isCom()}" data-drag="${p.id}" data-a="openPub" data-id="${p.id}">${p.statut === 'revoir' ? pst('revoir') : ''}${p.statut === 'valid' ? `<span class="vby">${(p.approbations || []).length ? (p.approbations.length + ' approbation' + (p.approbations.length > 1 ? 's' : '') + ' · ') : ''}En attente : ${esc(pendingApprovers(p).map(id => pname(id).split(' ')[0]).join(', ') || approverNames(marque(p.marque)))}</span>` : ''}<b>${esc(p.titre)}</b><span class="cns">${(p.canaux || []).map(c => cchip(c, 18)).join('')}</span><div class="ln">${mchip(p.marque, 1)}<span style="display:flex;align-items:center;gap:6px">${p.redacteur ? av(p.redacteur, 20) : ''}<span class="${late(p) ? 'late' : ''}">${p.date ? fmtDs(p.date) + (p.heure ? ' ' + p.heure : '') : '—'}</span></span></div></div>`;
   const pubRecent = ps.filter(p => p.statut === 'pub').sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   const kan = cols.map(([k, sts]) => { let items = ps.filter(p => sts.includes(p.statut)).sort((a, b) => (a.date || '9').localeCompare(b.date || '9')); const n = items.length; if (k === 'pub') items = pubRecent.slice(0, 8);
     return `<section class="kcol" data-drop="${k}"><h3>${pst(k)}<span class="muted" style="font-weight:400">${n}</span></h3>${items.map(card).join('')}${k === 'pub' && n > 8 ? `<span class="muted" style="font-size:12.5px">et ${n - 8} plus anciennes</span>` : ''}${k === 'idee' && isCom() ? '<button class="btn ghost sm" data-a="newPub" data-st="idee">+ Idée</button>' : ''}</section>`; }).join('');
@@ -609,7 +617,7 @@ function vPublications() {
   <div class="hd"><div class="chips">${[['', 'Toutes'], ...D().reglages.marques.map(m => [m.id, m.nom])].map(([v, l]) => `<button class="fchip${f.marque === v ? ' on' : ''}" data-a="fset" data-f="marque" data-v="${v}">${esc(l)}</button>`).join('')}</div><span class="muted hide-m" style="font-size:12.5px">Idée → En rédaction → À valider → Programmée → Publiée</span></div>
   <div class="kanban k5 hide-m">${kan}</div>
   <div class="only-mb"><div class="seg">${[['redac', 'En cours'], ['valid', 'À valider'], ['prog', 'Programmées'], ['pub', 'Publiées']].map(([k, l]) => `<button class="${seg === k ? 'on' : ''}" data-a="pseg" data-v="${k}">${l}</button>`).join('')}</div><section class="card">${mlist.map(p => `<a class="row rowlink" data-a="openPub" data-id="${p.id}">${dateBox(p.date)}<span class="t"><b>${esc(p.titre)}</b><small>${esc(marque(p.marque).nom)} · ${(p.canaux || []).map(k => CANAUX[k][0]).join(', ')}</small></span></a>`).join('') || empty('Rien ici.')}</section></div>
-  <p class="muted hide-m" style="margin:0;font-size:12.5px">Faites glisser une carte pour changer son étape. Une publication soumise passe « À valider » ; le validateur de la marque la valide ou la renvoie « À revoir » avec un commentaire.</p>`, '<b>Publications</b>');
+  <p class="muted hide-m" style="margin:0;font-size:12.5px">Faites glisser une carte pour changer son étape. Une publication soumise passe « À valider » ; les approbateurs de la marque l'approuvent ou la renvoient « À revoir » avec un commentaire.</p>`, '<b>Publications</b>');
 }
 
 function vPublication() {
@@ -624,15 +632,17 @@ function vPublication() {
   const chk = p.checklist || {};
   const nChk = CHECKS.filter(([k]) => chk[k]).length;
   const camp = D().campagnes.find(c => c.id === p.campagne);
-  const dem = D().demandes.find(x => x.id === p.demande);
-  const validateur = pname(mq.validateur) || 'service communication';
+  const validateur = approverNames(mq);
+  const pend = pendingApprovers(p);
   let actions = '';
   if (!ro) {
     if (['idee', 'redac', 'revoir'].includes(p.statut)) actions = `<button class="btn p" data-a="submitPub" data-id="${p.id}">${ic('send', 15)}Soumettre à validation</button>`;
-    if (p.statut === 'valid') actions = canValidate(p) ? `<button class="btn p" data-a="validPub" data-id="${p.id}">${ic('check', 15)}Valider et programmer</button><button class="btn" data-a="refusePub" data-id="${p.id}">Renvoyer avec un commentaire</button>` : `<span class="pill" style="color:#B54708;background:#FEF0E1">En attente de ${esc(validateur)}</span>`;
+    if (p.statut === 'valid') actions = '';
     if (p.statut === 'prog') actions = `<button class="btn p" data-a="donePub" data-id="${p.id}">${ic('check', 15)}Marquer comme publiée</button><button class="btn" data-a="backPub" data-id="${p.id}">Repasser en rédaction</button>`;
     if (p.statut === 'pub') actions = `<button class="btn" data-a="resPub" data-id="${p.id}">${ic('chart', 15)}Saisir les résultats</button><button class="btn" data-a="backPub" data-id="${p.id}">Rouvrir</button>`;
   }
+  if (p.statut === 'valid') actions = (canValidate(p) ? `<button class="btn p" data-a="validPub" data-id="${p.id}">${ic('check', 15)}Approuver</button><button class="btn" data-a="refusePub" data-id="${p.id}">Renvoyer avec un commentaire</button>` : '') + (pend.length || !approvers(mq).length ? `<span class="pill" style="color:#B54708;background:#FEF0E1">En attente de ${esc(pend.length ? pend.map(pname).join(mq.regle === 'tous' ? ', ' : ' ou ') : validateur)}</span>` : '');
+  const appr = (p.approbations || []).map(a => `<div class="kv"><span>${ic('check', 13)} ${esc(a.nom)}</span><b>${fmtD(a.le)}</b></div>`).join('');
   const preview = tab ? `<div class="fbp"><div class="fbh"><span class="fba" style="background:${mq.couleur}">${esc(initials(mq.nom))}</span><span><b>${esc(mq.nom)}</b><small>${p.date ? fmtLong(p.date) + (p.heure ? ' à ' + p.heure : '') : 'date à définir'} · ${CANAUX[tab][0]}</small></span></div><p>${esc(txt || 'Le texte apparaîtra ici.').replace(/\n/g, '<br>')}</p>${medias[0] ? mthumb(medias[0], 220, 'flat') : ''}</div>` : '';
   return shell(`
   <div class="pgrid3">
@@ -649,9 +659,10 @@ function vPublication() {
     <div class="col">${tab ? `<span class="slab">Aperçu</span>${preview}` : ''}</div>
     <div class="col">
       <section class="card">${hd('Diffusion', null, null, ro ? '' : `<button class="btn sm" data-a="editPubMeta" data-id="${p.id}">${ic('edit', 14)}Modifier</button>`)}
-        ${[['Date et heure', p.date ? fmtD(p.date) + (p.heure ? ' à ' + p.heure : '') : '—'], ['Canaux', (p.canaux || []).map(k => CANAUX[k][0]).join(' · ') || '—'], ['Rédaction', pname(p.redacteur) || '—'], ['Validation', validateur], ['Campagne', camp ? `<a href="#/campagne/${camp.id}">${esc(camp.nom)}</a>` : '—'], ['Demande liée', dem ? `<a href="#/demandes/${dem.id}">${esc(dem.titre)}</a>` : '—'], ['Coût', p.cout ? eur(p.cout) : '—'], ...(p.fb && p.fb.id ? [['Facebook', p.statut === 'pub' ? 'publié automatiquement' : `programmé pour le ${new Date(p.fb.pour).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}`]] : [])].map(([a, b]) => `<div class="kv"><span>${a}</span><b>${b}</b></div>`).join('')}
+        ${[['Date et heure', p.date ? fmtD(p.date) + (p.heure ? ' à ' + p.heure : '') : '—'], ['Canaux', (p.canaux || []).map(k => CANAUX[k][0]).join(' · ') || '—'], ['Rédaction', pname(p.redacteur) || '—'], ['Approbation', esc(validateur) + (approvers(mq).length > 1 ? (mq.regle === 'tous' ? ' (tous)' : ' (un seul suffit)') : '')], ['Campagne', camp ? `<a href="#/campagne/${camp.id}">${esc(camp.nom)}</a>` : '—'], ['Coût', p.cout ? eur(p.cout) : '—'], ...(p.fb && p.fb.id ? [['Facebook', p.statut === 'pub' ? 'publié automatiquement' : `programmé pour le ${new Date(p.fb.pour).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}`]] : [])].map(([a, b]) => `<div class="kv"><span>${a}</span><b>${b}</b></div>`).join('')}
         ${Object.entries(p.stats || {}).map(([k, v]) => `<div class="kv"><span>${cchip(k, 16)} ${CANAUX[k][0]}</span><b>${(+v.portee || 0).toLocaleString('fr-FR')} pers. · ${(+v.interactions || 0).toLocaleString('fr-FR')} inter.${(p.liens || {})[k] ? ` <a href="${esc(p.liens[k])}" target="_blank" rel="noopener" aria-label="Voir le post">${ic('link', 13)}</a>` : ''}</b></div>`).join('')}${p.statut === 'pub' ? `<div class="kv"><span>Personnes touchées</span><b>${p.portee ? Number(p.portee).toLocaleString('fr-FR') : '—'}</b></div><div class="kv"><span>Interactions</span><b>${p.interactions ? Number(p.interactions).toLocaleString('fr-FR') : '—'}</b></div>` : ''}
       </section>
+      ${appr || p.statut === 'valid' ? `<section class="card">${hd('Approbations', (p.approbations || []).length || null)}${appr || '<p class="muted" style="margin:0;font-size:13px">Aucune approbation pour le moment.</p>'}</section>` : ''}
       <section class="card">${hd('Avant de valider', `${nChk}/${CHECKS.length}`, nChk === CHECKS.length ? '#067647' : '#B54708')}${CHECKS.map(([k, l]) => `<label class="cbrow"><input type="checkbox" class="check" data-chk="${k}" ${chk[k] ? 'checked' : ''} ${ro ? 'disabled' : ''}>${l}</label>`).join('')}</section>
       <section class="card">${hd('Échanges', (p.comments || []).length || null)}${(p.comments || []).map(c => `<div class="cmt">${av(c.par, 26)}<span><b>${esc(c.par)}</b> · <small>${esc(new Date(c.q).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }))}</small><br>${esc(c.t)}</span></div>`).join('') || '<p class="muted" style="margin:0;font-size:13px">Aucun échange pour le moment.</p>'}
         <div class="cmtin"><input id="cmt" placeholder="Écrire un commentaire…" aria-label="Commentaire"><button class="btn sm p" data-a="addComment" data-id="${p.id}">Envoyer</button></div></section>
@@ -660,37 +671,6 @@ function vPublication() {
   </div>`, `<a href="#/publications">Publications</a> › <b>${esc(p.titre)}</b>`);
 }
 
-
-/* ---------- Demandes ---------- */
-function vDemandes() {
-  const com = isCom();
-  const all = D().demandes.filter(x => com || (x.email || '').toLowerCase() === S.user.email);
-  const f = S.filt.dstat;
-  const list = all.filter(x => f === 'toutes' ? true : f === 'actives' ? ['nouvelle', 'encours'].includes(x.statut) : x.statut === f).sort((a, b) => (a.statut === 'nouvelle' ? 0 : 1) - (b.statut === 'nouvelle' ? 0 : 1) || (a.pour || '9').localeCompare(b.pour || '9'));
-  const sel = all.find(x => x.id === S.route.id) || (window.innerWidth > 860 ? list[0] : null);
-  const cnt = k => all.filter(x => k === 'actives' ? ['nouvelle', 'encours'].includes(x.statut) : k === 'toutes' ? true : x.statut === k).length;
-  const pubs = sel ? D().publications.filter(p => p.demande === sel.id) : [];
-  const det = sel ? `<section class="card ddet">
-    <div class="chips">${pill(DSTAT[sel.statut])}<span class="muted" style="font-size:12.5px">reçue le ${fmtD(sel.creeLe)}</span></div>
-    <h2 style="font-size:19px">${esc(sel.titre)}</h2>
-    <p class="muted" style="margin:0;font-size:13px">${esc(sel.demandeur || '')}${sel.pole ? ' · ' + esc(sel.pole) : ''}${sel.pour ? ' · pour le ' + fmtD(sel.pour) : ''}</p>
-    ${[['Besoin', sel.besoin], ['Public visé', sel.public], ['Événement', sel.evenement]].filter(x => x[1]).map(([a, b]) => `<div class="kv"><span>${a}</span><b>${esc(b)}</b></div>`).join('')}
-    ${sel.message ? `<div class="quote">${esc(sel.message).replace(/\n/g, '<br>')}</div>` : ''}
-    ${(sel.pj || []).length ? `<div><b style="font-size:13px">Pièces jointes</b>${sel.pj.map(f => `<a class="row rowlink" href="${esc(f.webUrl || '#')}" target="_blank" rel="noopener">${ic('file', 16)}<span class="t">${esc(f.name)}</span></a>`).join('')}</div>` : ''}
-    ${pubs.length ? `<div><b style="font-size:13px">Publications liées</b>${pubs.map(p => `<a class="row rowlink" data-a="openPub" data-id="${p.id}"><span class="t"><b>${esc(p.titre)}</b></span>${pst(p.statut)}</a>`).join('')}</div>` : ''}
-    ${(sel.reponses || []).map(r => `<div class="cmt">${av(r.par, 26)}<span><b>${esc(r.par)}</b> · <small>${fmtD(r.q.slice(0, 10))}</small><br>${esc(r.t)}</span></div>`).join('')}
-    <div class="chips">${com && sel.statut === 'nouvelle' ? `<button class="btn p" data-a="acceptDem" data-id="${sel.id}">Accepter et créer la publication</button>` : ''}${com && ['nouvelle', 'encours'].includes(sel.statut) ? `<button class="btn" data-a="replyDem" data-id="${sel.id}">Répondre</button><button class="btn" data-a="doneDem" data-id="${sel.id}">Marquer livrée</button><button class="btn d" data-a="refuseDem" data-id="${sel.id}">Refuser</button>` : ''}${!com ? `<button class="btn" data-a="replyDem" data-id="${sel.id}">Ajouter une précision</button>` : ''}${sel.email ? `<a class="btn" href="mailto:${esc(sel.email)}?subject=${encodeURIComponent('Votre demande : ' + sel.titre)}">${ic('mail', 15)}E-mail</a>` : ''}</div>
-  </section>` : '';
-  return shell(`
-  <div class="pagehd"><div><h1>Demandes</h1><p>${com ? 'Les pôles demandent, le service communication priorise et livre' : 'Vos demandes au service communication'}</p></div><div class="chips"><button class="btn" data-a="shareForm">${ic('link', 15)}Partager le formulaire</button><button class="btn p" data-a="newDemande">${ic('plus', 16)}Nouvelle demande</button></div></div>
-  <div class="chips">${[['actives', 'À traiter'], ['livree', 'Livrées'], ['refusee', 'Refusées'], ['toutes', 'Toutes']].map(([k, l]) => `<button class="fchip${f === k ? ' on' : ''}" data-a="fset" data-f="dstat" data-v="${k}">${l} · ${cnt(k)}</button>`).join('')}</div>
-  <div class="dgrid">
-    <section class="card flush"><div class="tblw"><table class="tbl"><thead><tr><th>Demande</th><th class="hide-m">Demandeur</th><th class="hide-m">Besoin</th><th>Pour le</th><th>État</th></tr></thead><tbody>
-    ${list.map(x => `<tr class="${sel && sel.id === x.id ? 'on' : ''}" data-a="selDem" data-id="${x.id}"><td><b>${esc(x.titre)}</b>${x.pole ? `<br><small class="muted">${esc(x.pole)}</small>` : ''}</td><td class="hide-m">${esc(x.demandeur || '')}</td><td class="hide-m">${esc(x.besoin || '')}</td><td class="${x.pour && x.pour < addDays(today(), 7) && ['nouvelle', 'encours'].includes(x.statut) ? 'late' : ''}">${x.pour ? fmtDs(x.pour) : '—'}</td><td>${pill(DSTAT[x.statut])}</td></tr>`).join('') || `<tr><td colspan="5">${empty('Aucune demande ici.')}</td></tr>`}
-    </tbody></table></div></section>
-    ${det}
-  </div>`, '<b>Demandes</b>');
-}
 
 /* ---------- Médiathèque ---------- */
 function vMedias() {
@@ -833,7 +813,7 @@ const pct1 = v => v == null ? '—' : v.toFixed(1).replace('.', ',') + ' %';
 const BILAN_ROWS = [
   ['Publications parues', x => x.n, nf], ['Personnes touchées', x => x.portee, nf], ['Interactions', x => x.inter, nf],
   ['Taux d\'engagement (interactions / personnes touchées)', x => x.eng, pct1, 'pts'],
-  ['Campagnes lancées', x => x.campagnes, nf], ['Demandes reçues des pôles', x => x.demandes, nf], ['Demandes livrées', x => x.livrees, nf],
+  ['Campagnes lancées', x => x.campagnes, nf],
   ['Communiqués de presse', x => x.communiques, nf], ['Retombées presse', x => x.presse, nf],
   ['Newsletters envoyées', x => x.nl, nf], ['Ouverture moyenne newsletter', x => x.nlOuv, v => v == null ? '—' : Math.round(v) + ' %', 'pts'],
   ['Budget réalisé', x => x.real, v => eur(v), 2], ['Coût pour 1 000 personnes touchées', x => x.cpp, v => v == null ? '—' : v.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €', 1]
@@ -933,22 +913,30 @@ function vBudget() {
 }
 
 /* ---------- Charte et modèles ---------- */
+const VARIANTES = { couleur: 'En couleur', blanc: 'Blanc (sur fond foncé)', mono: 'Noir / monochrome', icone: 'Icône seule' };
 function vCharte() {
-  const mq = D().reglages.marques;
+  const mq = D().reglages.marques, c = D().reglages.charte, com = isCom();
+  const f = S.filt.lmarque || '';
+  const logos = c.logos.filter(l => !f || l.marque === f);
+  const edit = (a, t = 'Modifier') => com ? `<button class="btn sm" data-a="${a}">${ic('edit', 14)}${t}</button>` : '';
+  const logoCard = l => `<div class="lgc">${`<div class="lgt ${l.variante === 'blanc' ? 'dark' : ''}" data-th="${l.id}"><span>${ic('image', 22)}</span></div>`}<div class="lgi"><b>${esc(l.nom)}</b><small>${esc(marque(l.marque).nom)} · ${esc(VARIANTES[l.variante] || '')} · ${esc((l.name || '').split('.').pop().toUpperCase())}</small></div><div class="chips">${l.webUrl ? `<a class="btn sm" href="${esc(l.webUrl)}" ${l.webUrl.startsWith('data:') ? `download="${esc(l.name)}"` : 'target="_blank" rel="noopener"'}>${ic('download', 14)}Télécharger</a>` : ''}${com ? `<button class="btn sm" data-a="editLogo" data-id="${l.id}" aria-label="Modifier">${ic('edit', 14)}</button>` : ''}</div></div>`;
   return shell(`
-  <div class="pagehd"><div><h1>Charte et modèles</h1><p>Charte graphique 2026, tons par marque, gabarits et règles</p></div></div>
+  <div class="pagehd"><div><h1>Charte et logos</h1><p>Logos officiels, couleurs, typographies, tons et règles de l'ASSDCA et de ses marques</p></div>${com ? `<button class="btn p" data-a="newLogo">${ic('upload', 16)}Ajouter un logo</button>` : ''}</div>
+  <section class="card">${hd('Logos', c.logos.length || null, null, `<div class="chips">${[['', 'Toutes'], ...mq.map(m => [m.id, m.nom])].map(([v, l]) => `<button class="fchip${f === v ? ' on' : ''}" data-a="fset" data-f="lmarque" data-v="${v}">${esc(l)}</button>`).join('')}</div>`)}
+    ${logos.length ? `<div class="lgg">${logos.map(logoCard).join('')}</div>` : `<div class="empty2">${ic('image', 28)}<p>${c.logos.length ? 'Aucun logo pour cette marque.' : 'Aucun logo pour l\'instant.'}${com ? ' Ajoutez les fichiers officiels (PNG, SVG, PDF) avec « Ajouter un logo » : ils seront rangés dans SharePoint et téléchargeables par tous.' : ''}</p></div>`}</section>
   <div class="cgrid">
-    <section class="card">${hd('Couleurs')}<div class="sw">${[['#1C1C68', 'Bleu ASSDCA'], ['#FFFFFF', 'Blanc'], ['#F1F4F4', 'Gris clair']].map(([c, l]) => `<button class="swc" data-a="copyVal" data-v="${c}" title="Copier"><i style="background:${c}"></i><b>${l}</b><small>${c}</small></button>`).join('')}</div>
-      <div class="kv"><span>Titres</span><b style="font-family:Montserrat,Arial,sans-serif">Montserrat</b></div><div class="kv"><span>Textes</span><b style="font-family:'Open Sans',Arial,sans-serif">Open Sans</b></div>
-      <div class="chips"><a class="btn sm" href="logo.png" download="logo-assdca.png">${ic('download', 14)}Logo ASSDCA (PNG)</a></div></section>
-    <section class="card">${hd('Marques et tons')}${mq.map(m => `<div class="row"><span class="cic" style="background:${m.couleur}">${esc(initials(m.nom))}</span><span class="t"><b>${esc(m.nom)}</b><small>${esc(m.ton || '')}</small></span></div>`).join('')}</section>
-    <section class="card">${hd('Gabarits')}${Object.entries(GABARITS).map(([k, [l, t]]) => `<div class="row"><span class="t"><b>${esc(l)}</b><small>${esc(t.split('\n')[0])}</small></span>${isCom() ? `<button class="btn sm" data-a="newPub" data-gab="${k}">Utiliser</button>` : ''}</div>`).join('')}</section>
-    <section class="card">${hd('Règles')}<ul class="rules"><li>Devise : <b>Secourir, Aider, Protéger</b>.</li><li>Écrire « Les Cadets de l'ASSDCA » toujours en entier.</li><li>Dire « directeur général ».</li><li>Ne plus mentionner l'antenne de Rouen ni le prêt COVID.</li><li>Chiffres : uniquement ceux du référentiel SharePoint, jamais inventés.</li><li>Aucune donnée de victime ou de bénéficiaire identifiable.</li><li>Photos de mineurs : autorisation des parents obligatoire.</li><li>Boutiques : toujours l'adresse et les horaires.</li></ul></section>
+    <section class="card">${hd('Couleurs', null, null, edit('editCouleurs'))}<div class="sw">${c.couleurs.map(x => `<button class="swc" data-a="copyVal" data-v="${esc(x.hex)}" title="Copier le code"><i style="background:${esc(x.hex)}"></i><b>${esc(x.nom)}</b><small>${esc(x.hex)}</small></button>`).join('')}</div><p class="muted" style="margin:0;font-size:12.5px">Cliquez sur une couleur pour copier son code.</p></section>
+    <section class="card">${hd('Typographies', null, null, edit('editPolices'))}<div class="kv"><span>Titres</span><b style="font-family:'${esc(c.titres)}',Arial,sans-serif;font-size:17px">${esc(c.titres)}</b></div><div class="kv"><span>Textes</span><b style="font-family:'${esc(c.textes)}',Arial,sans-serif;font-size:15px">${esc(c.textes)}</b></div>
+      <div class="chips">${[c.titres, c.textes].filter((x, i, a) => x && a.indexOf(x) === i).map(x => `<a class="btn sm" href="https://fonts.google.com/specimen/${encodeURIComponent(x).replace(/%20/g, '+')}" target="_blank" rel="noopener">${ic('download', 14)}${esc(x)}</a>`).join('')}</div></section>
+    <section class="card">${hd('Documents de la charte', c.documents.length || null, null, com ? `<button class="btn sm" data-a="newCharteDoc">${ic('upload', 14)}Ajouter</button>` : '')}${c.documents.map(x => `<div class="row">${ic('file', 18)}<span class="t"><b>${esc(x.nom)}</b><small>${esc(x.name)} · ajouté le ${fmtD(x.date)}</small></span>${x.webUrl ? `<a class="btn sm" href="${esc(x.webUrl)}" ${x.webUrl.startsWith('data:') ? `download="${esc(x.name)}"` : 'target="_blank" rel="noopener"'}>Ouvrir</a>` : ''}${com ? `<button class="btn sm d" data-a="delCharteDoc" data-id="${x.id}" aria-label="Supprimer">✕</button>` : ''}</div>`).join('') || '<p class="muted hempty">Déposez ici la charte graphique complète (PDF), les modèles d\'affiche, le papier à en-tête…</p>'}</section>
+    <section class="card">${hd('Marques et tons', null, null, edit('editMarques'))}${mq.map(m => `<div class="row"><span class="cic" style="background:${m.couleur}">${esc(initials(m.nom))}</span><span class="t"><b>${esc(m.nom)}</b><small>${esc(m.ton || '')}</small></span><span class="muted" style="font-size:12px">${esc(m.couleur)}</span></div>`).join('')}</section>
+    <section class="card">${hd('Règles', null, null, edit('editRegles'))}<ul class="rules">${c.regles.map(r => `<li>${esc(r)}</li>`).join('')}</ul></section>
+    <section class="card">${hd('Gabarits de texte')}${Object.entries(GABARITS).map(([k, [l, t]]) => `<div class="row"><span class="t"><b>${esc(l)}</b><small>${esc(t.split('\n')[0])}</small></span>${com ? `<button class="btn sm" data-a="newPub" data-gab="${k}">Utiliser</button>` : ''}</div>`).join('')}</section>
   </div>`, '<b>Charte</b>');
 }
 
 /* ---------- Paramètres ---------- */
-const ROLES = { admin: ['Administrateur', 'tout, y compris les paramètres'], com: ['Service communication', 'rédige, publie, gère le budget'], demandeur: ['Demandeur', 'fait des demandes, voit la médiathèque'] };
+const ROLES = { admin: ['Administrateur', 'tout, y compris les paramètres'], com: ['Service communication', 'rédige, publie, gère le budget'], approbateur: ['Approbateur', 'approuve les publications, consulte le calendrier, la médiathèque et la charte'] };
 function vParametres() {
   const d = D(), adm = isAdmin();
   const acc = S.acc;
@@ -958,8 +946,8 @@ function vParametres() {
   <div class="cgrid">
     <section class="card">${hd('Personnes et rôles', d.personnes.length, null, adm ? `<button class="btn sm p" data-a="newPerson">${ic('plus', 14)}Ajouter</button>` : '')}
       ${d.personnes.slice().sort((a, b) => a.nom.localeCompare(b.nom, 'fr')).map(p => `<div class="row">${av(p.id, 32)}<span class="t"><b>${esc(p.nom)}</b><small>${esc(p.email || '')}</small></span>${pill([ROLES[p.role][0], p.role === 'demandeur' ? '#475467' : '#1C1C68', p.role === 'demandeur' ? '#F2F4F7' : '#E8E8F3'])}${adm ? `<button class="btn sm" data-a="editPerson" data-id="${p.id}" aria-label="Modifier">${ic('edit', 14)}</button>` : ''}</div>`).join('') || '<p class="muted hempty">Personne pour l\'instant.</p>'}
-      <p class="muted" style="margin:0;font-size:12.5px">${Object.values(ROLES).map(r => `<b>${r[0]}</b> : ${r[1]}`).join(' · ')}. Toute personne de l'ASSDCA ayant accès au dossier SharePoint peut faire une demande.</p></section>
-    <section class="card">${hd('Validation par marque')}${d.reglages.marques.map(m => `<label class="kv"><span>${mchip(m.id, 1)}</span><select class="fsel" data-valid="${m.id}" ${adm ? '' : 'disabled'} aria-label="Validateur ${esc(m.nom)}">${personOpts(m.validateur, 'Tout le service communication')}</select></label>`).join('')}<p class="muted" style="margin:0;font-size:12.5px">La personne choisie valide les publications de la marque avant leur mise en ligne.</p></section>
+      <p class="muted" style="margin:0;font-size:12.5px">${Object.values(ROLES).map(r => `<b>${r[0]}</b> : ${r[1]}`).join(' · ')}.</p></section>
+    <section class="card">${hd('Approbation par marque')}${d.reglages.marques.map(m => `<div class="row"><span class="cic" style="background:${m.couleur}">${esc(initials(m.nom))}</span><span class="t"><b>${esc(m.nom)}</b><small>${approvers(m).length ? esc(approvers(m).map(pname).join(', ')) + (approvers(m).length > 1 ? (m.regle === 'tous' ? ' · tous doivent approuver' : ' · un seul suffit') : '') : 'Pas d\'approbateur désigné : le service communication approuve'}</small></span>${adm ? `<button class="btn sm" data-a="editApprob" data-id="${m.id}">${ic('edit', 14)}</button>` : ''}</div>`).join('')}<p class="muted" style="margin:0;font-size:12.5px">Une publication soumise ne part qu'une fois approuvée selon la règle de sa marque.</p></section>
     ${adm ? `<section class="card">${hd('Accès au dossier SharePoint', acc ? acc.length : null, null, `<button class="btn sm" data-a="refreshAcc">${ic('refresh', 14)}</button>`)}${!acc ? '<p class="muted hempty">Chargement…</p>' : acc.map(a => `<div class="row">${av(a.nom, 28)}<span class="t"><b>${esc(a.nom)}</b><small>${esc(a.email || (a.type === 'group' ? 'groupe' : a.type === 'link' ? 'lien de partage' : ''))}</small></span><span class="muted" style="font-size:12.5px">${a.roles.includes('owner') ? 'Propriétaire' : a.roles.includes('write') ? 'Modification' : 'Lecture'}</span></div>`).join('')}<p class="muted" style="margin:0;font-size:12.5px">Ajouter une personne lui ouvre automatiquement le dossier en modification. Les demandeurs doivent aussi pouvoir écrire pour déposer leurs demandes.</p></section>` : ''}
     ${metaCard()}
     <section class="card">${hd('Postes budgétaires', d.reglages.postes.length, null, adm ? `<button class="btn sm" data-a="editPostes">${ic('edit', 14)}</button>` : '')}${d.reglages.postes.map(p => `<div class="kv"><span>${esc(p.nom)}</span><b class="muted" style="font-weight:400">${esc(p.desc || '')}</b></div>`).join('')}</section>
@@ -1200,8 +1188,6 @@ function metaCard() {
 
 /* ---------- Formulaires ---------- */
 const canalOpts = () => Object.entries(CANAUX).map(([k, v]) => [k, v[0]]);
-const BESOINS = ['Publication réseaux sociaux', 'Affiche ou flyer', 'Article pour le site', 'Photos ou reportage', 'Vidéo', 'Communiqué de presse', 'Newsletter', 'Autre'];
-const POLES_D = ['Direction', 'Secourisme / DPS', 'Les Solidaires', 'Les Cadets de l\'ASSDCA', 'Geosecours', 'Bénévolat', 'Autre'];
 const mediaSub = mq => 'Medias/' + slug(marque(mq).nom || 'Divers');
 
 function pubForm(preset = {}) {
@@ -1216,27 +1202,11 @@ function pubForm(preset = {}) {
   ], values: Object.assign({ marque: 'assdca', statut: 'redac', canaux: ['facebook'] }, preset), onSubmit: v => {
     const id = uid();
     const texte = preset.gab ? GABARITS[preset.gab][1] : '';
-    act(async () => { await mutate(d => { d.publications.push({ id, titre: v.titre, marque: v.marque, statut: v.statut, canaux: v.canaux, date: v.date, heure: v.heure, redacteur: v.redacteur, campagne: v.campagne, demande: preset.demande || '', textes: Object.fromEntries(v.canaux.map(k => [k, texte])), medias: preset.media ? [preset.media] : [], checklist: {}, comments: [], creeLe: today(), creePar: S.user.nom }); }, `a créé la publication « ${v.titre} »`); go('#/publication/' + id); }, 'Publication créée');
+    act(async () => { await mutate(d => { d.publications.push({ id, titre: v.titre, marque: v.marque, statut: v.statut, canaux: v.canaux, date: v.date, heure: v.heure, redacteur: v.redacteur, campagne: v.campagne, textes: Object.fromEntries(v.canaux.map(k => [k, texte])), medias: preset.media ? [preset.media] : [], checklist: {}, comments: [], creeLe: today(), creePar: S.user.nom }); }, `a créé la publication « ${v.titre} »`); go('#/publication/' + id); }, 'Publication créée');
   } });
 }
 const editPub = (id, fn, action, ok) => act(() => mutate(d => { const p = d.publications.find(x => x.id === id); if (p) fn(p, d); }, action), ok);
 
-function demandeForm() {
-  openForm({ title: 'Demande au service communication', submit: 'Envoyer la demande', fields: [
-    { n: 'titre', l: 'Objet', req: 1, full: 1, ph: 'ex. Affiche pour la braderie du 14 mars' },
-    { n: 'besoin', l: 'Besoin', t: 'select', o: BESOINS.map(x => [x, x]) },
-    { n: 'pole', l: 'Pôle', t: 'select', o: POLES_D.map(x => [x, x]) },
-    { n: 'pour', l: 'Pour le', t: 'date' }, { n: 'public', l: 'Public visé', ph: 'bénévoles, familles, grand public…' },
-    { n: 'evenement', l: 'Événement, lieu et horaires', full: 1 },
-    { n: 'message', l: 'Votre demande en quelques lignes', t: 'textarea', rows: 5, full: 1, req: 1 },
-    { n: 'pj', l: 'Pièces jointes (textes, photos, logos)', t: 'file', multiple: 1, full: 1 }
-  ], onSubmit: v => act(async () => {
-    const pj = [];
-    for (const f of v.pj) { toast('Envoi de ' + f.name + '…'); pj.push(await store.upload('Demandes/' + slug(v.titre), f)); }
-    await mutate(d => { d.demandes.push({ id: uid(), titre: v.titre, besoin: v.besoin, pole: v.pole, pour: v.pour, public: v.public, evenement: v.evenement, message: v.message, pj, demandeur: S.user.nom, email: S.user.email, statut: 'nouvelle', creeLe: today(), reponses: [] }); }, `a fait la demande « ${v.titre} »`);
-    go('#/demandes');
-  }, 'Demande envoyée au service communication') });
-}
 function mediaForm(after) {
   openForm({ title: 'Déposer des médias', submit: 'Déposer', fields: [
     { n: 'files', l: 'Fichiers', t: 'file', multiple: 1, req: 1, full: 1 },
@@ -1337,6 +1307,21 @@ function retombeeForm(r) {
   onSubmit: v => act(() => mutate(d => { if (r) Object.assign(d.retombees.find(x => x.id === r.id), v); else d.retombees.push(Object.assign({ id: uid() }, v)); }, `a noté la retombée « ${v.titre} »`), 'Retombée enregistrée') });
 }
 
+function logoForm(l) {
+  openForm({ title: l ? 'Logo' : 'Ajouter un logo', submit: l ? 'Enregistrer' : 'Ajouter', fields: [
+    ...(l ? [] : [{ n: 'f', l: 'Fichier (PNG, SVG, JPG, PDF)', t: 'file', req: 1, full: 1, accept: 'image/*,.svg,.pdf,.eps,.ai' }]),
+    { n: 'nom', l: 'Nom', full: 1, ph: 'ex. Logo ASSDCA horizontal' },
+    { n: 'marque', l: 'Marque', t: 'select', o: D().reglages.marques.map(m => [m.id, m.nom]) },
+    { n: 'variante', l: 'Version', t: 'select', o: Object.entries(VARIANTES) }
+  ], values: l || { marque: 'assdca', variante: 'couleur' },
+  onDelete: l ? () => act(async () => { try { await store.remove(l.itemId); } catch (e) { /* déjà supprimé */ } await mutate(d => { d.reglages.charte.logos = d.reglages.charte.logos.filter(x => x.id !== l.id); }, `a retiré le logo « ${l.nom} »`); }, 'Logo retiré') : null,
+  onSubmit: v => act(async () => {
+    if (l) { await mutate(d => { Object.assign(d.reglages.charte.logos.find(x => x.id === l.id), { nom: v.nom, marque: v.marque, variante: v.variante }); }, `a modifié le logo « ${v.nom} »`); return; }
+    const f = v.f[0]; const up = await store.upload('Charte/Logos/' + slug(marque(v.marque).nom), f);
+    await mutate(d => { d.reglages.charte.logos.push(Object.assign({ id: uid(), nom: v.nom || f.name.replace(/\.[^.]+$/, ''), marque: v.marque, variante: v.variante, type: 'logo', date: today(), par: S.user.nom }, up)); }, `a ajouté le logo « ${v.nom || f.name} »`);
+  }, l ? 'Logo enregistré' : 'Logo ajouté à la charte') });
+}
+
 /* ---------- Impression sur papier à en-tête ---------- */
 function printDoc(title, body) {
   const w = window.open('', '_blank');
@@ -1379,7 +1364,6 @@ const A = {
   nlSec: el => { S.sel.nls = +el.dataset.v; render(); },
   openPub: el => { closeModal(); go('#/publication/' + PID(el)); },
   newPub: el => { closeModal(); const ds = (el && el.dataset) || {}; pubForm({ date: ds.date || '', statut: ds.st || 'redac', campagne: ds.camp || '', media: ds.media || '', gab: ds.gab || '' }); },
-  newDemande: () => { closeModal(); demandeForm(); },
   newMedia: () => { closeModal(); mediaForm(); },
   newCampagne: () => { closeModal(); campagneForm(); },
   newDepense: el => { closeModal(); depenseForm(null, { campagne: (el && el.dataset.camp) || '' }); },
@@ -1407,17 +1391,21 @@ const A = {
       onSubmit: v => act(() => mutate(d => { Object.assign(d.medias.find(x => x.id === m.id), { titre: v.titre, marque: v.marque, type: v.type, tags: v.tags.split(',').map(t => t.trim()).filter(Boolean), droits: v.droits }); }, `a modifié le média « ${v.titre} »`), 'Média enregistré') });
   },
   /* Publication */
-  submitPub: el => { const p = pubById(PID(el)); if (!(p.canaux || []).some(k => ((p.textes || {})[k] || '').trim())) { toast('Rédigez au moins un texte avant de soumettre.', true); return; } editPub(p.id, x => { x.statut = 'valid'; x.soumisLe = today(); }, `a soumis « ${p.titre} » à validation`, 'Soumise à ' + (pname(marque(p.marque).validateur) || 'validation')); },
-  validPub: el => { const p = pubById(PID(el)); const chk = fbCheck(p);
-    const valid = extra => editPub(p.id, x => { x.statut = 'prog'; x.validePar = S.user.nom; x.valideLe = today(); if (extra) x.fb = extra; }, `a validé « ${p.titre} »${extra ? ' et l\'a programmée sur Facebook' : ''}`, extra ? `Validée et programmée sur Facebook le ${fmtD(p.date)} à ${p.heure || '10:00'}` : 'Validée et programmée');
+  submitPub: el => { const p = pubById(PID(el)); if (!(p.canaux || []).some(k => ((p.textes || {})[k] || '').trim())) { toast('Rédigez au moins un texte avant de soumettre.', true); return; } editPub(p.id, x => { x.statut = 'valid'; x.soumisLe = today(); x.approbations = []; }, `a soumis « ${p.titre} » à validation`, 'Soumise à ' + approverNames(marque(p.marque))); },
+  validPub: el => { const p = pubById(PID(el)); const m = me(); const mq = marque(p.marque);
+    const appro = { par: m ? m.id : 'demo', nom: S.user.nom, le: today() };
+    const after = { ...p, approbations: (p.approbations || []).concat([appro]) };
+    if (!approvalDone(after)) { const rest = pendingApprovers(after); editPub(p.id, x => { (x.approbations = x.approbations || []).push(appro); }, `a approuvé « ${p.titre} »`, `Approbation enregistrée. En attente de ${rest.map(pname).join(', ')}`); return; }
+    const chk = fbCheck(p);
+    const valid = extra => editPub(p.id, x => { (x.approbations = x.approbations || []).push(appro); x.statut = 'prog'; x.validePar = S.user.nom; x.valideLe = today(); if (extra) x.fb = extra; }, `a approuvé « ${p.titre} »${extra ? ', programmée sur Facebook' : ''}`, extra ? `Approuvée et programmée sur Facebook le ${fmtD(p.date)} à ${p.heure || '10:00'}` : 'Approuvée : publication programmée');
     if (chk !== 'ok') { valid().then(() => { if (chk) setTimeout(() => toast(chk, true), 2700); }); return; }
-    if (!Meta.tok()) { if (confirm('Pour programmer aussi la publication sur Facebook, connectez-vous à Facebook. Se connecter maintenant ?\n(Annuler : validation sans Facebook)')) { Meta.login(); return; } valid(); return; }
-    if (!confirm(`Programmer aussi sur Facebook le ${fmtD(p.date)} à ${p.heure || '10:00'} ?${(p.medias || []).length ? '' : ' (sans image)'}\n(Annuler : validation sans Facebook)`)) { valid(); return; }
+    if (!Meta.tok()) { if (confirm('Pour programmer aussi la publication sur Facebook, connectez-vous à Facebook. Se connecter maintenant ?\n(Annuler : approbation sans Facebook)')) { Meta.login(); return; } valid(); return; }
+    if (!confirm(`Programmer aussi sur Facebook le ${fmtD(p.date)} à ${p.heure || '10:00'} ?${(p.medias || []).length ? '' : ' (sans image)'}\n(Annuler : approbation sans Facebook)`)) { valid(); return; }
     toast('Envoi à Facebook…');
     fbSchedule(p).then(valid, e => { if (e && e.code === 'metalogin') render(); toast((e && e.msg) || 'Programmation Facebook impossible.', true); }); },
-  refusePub: el => { const p = pubById(PID(el)); openForm({ title: 'Renvoyer pour correction', submit: 'Renvoyer', fields: [{ n: 't', l: 'Ce qu\'il faut revoir', t: 'textarea', rows: 4, req: 1, full: 1 }], onSubmit: v => editPub(p.id, x => { x.statut = 'revoir'; (x.comments = x.comments || []).push({ par: S.user.nom, q: new Date().toISOString(), t: 'À revoir : ' + v.t }); }, `a renvoyé « ${p.titre} » pour correction`, 'Renvoyée à la rédaction') }); },
+  refusePub: el => { const p = pubById(PID(el)); openForm({ title: 'Renvoyer pour correction', submit: 'Renvoyer', fields: [{ n: 't', l: 'Ce qu\'il faut revoir', t: 'textarea', rows: 4, req: 1, full: 1 }], onSubmit: v => editPub(p.id, x => { x.statut = 'revoir'; x.approbations = []; (x.comments = x.comments || []).push({ par: S.user.nom, q: new Date().toISOString(), t: 'À revoir : ' + v.t }); }, `a renvoyé « ${p.titre} » pour correction`, 'Renvoyée à la rédaction') }); },
   donePub: el => { const p = pubById(PID(el)); editPub(p.id, x => { x.statut = 'pub'; if (!x.date) x.date = today(); }, `a marqué « ${p.titre} » comme publiée`, 'Publiée : pensez à saisir les résultats dans quelques jours'); },
-  backPub: el => { const p = pubById(PID(el)); if (p.fb && p.fb.id && p.statut === 'prog' && !confirm('Cette publication est programmée sur Facebook. Elle va être retirée de Facebook si vous êtes connecté ; sinon supprimez-la dans Meta Business Suite. Continuer ?')) return; fbUnschedule(p).then(ok => editPub(p.id, x => { const was = x.statut; x.statut = 'redac'; if (was !== 'pub') delete x.fb; }, `a repassé « ${p.titre} » en rédaction`, p.fb && p.fb.id && !ok ? 'Repassée en rédaction : pensez à supprimer le post programmé dans Meta Business Suite' : 'Repassée en rédaction')); },
+  backPub: el => { const p = pubById(PID(el)); if (p.fb && p.fb.id && p.statut === 'prog' && !confirm('Cette publication est programmée sur Facebook. Elle va être retirée de Facebook si vous êtes connecté ; sinon supprimez-la dans Meta Business Suite. Continuer ?')) return; fbUnschedule(p).then(ok => editPub(p.id, x => { const was = x.statut; x.statut = 'redac'; x.approbations = []; if (was !== 'pub') delete x.fb; }, `a repassé « ${p.titre} » en rédaction`, p.fb && p.fb.id && !ok ? 'Repassée en rédaction : pensez à supprimer le post programmé dans Meta Business Suite' : 'Repassée en rédaction')); },
   resPub: el => { const p = pubById(PID(el)); const auto = Object.entries(p.stats || {}).map(([k, v]) => `${CANAUX[k][0]} : ${(+v.portee || 0).toLocaleString('fr-FR')} personnes, ${(+v.interactions || 0).toLocaleString('fr-FR')} interactions (récupéré le ${fmtD(v.maj)})`).join('<br>'); openForm({ title: 'Résultats de la publication', fields: [...(auto ? [{ n: 'a', t: 'info', html: `<p style="margin:0;font-size:13px"><b>Récupéré automatiquement</b><br>${auto}</p>` }] : []), { n: 'portee', l: auto ? 'Personnes touchées sur les autres canaux (TikTok, site…)' : 'Personnes touchées (couverture)', t: 'number' }, { n: 'interactions', l: 'Interactions (réactions, commentaires, partages, clics)', t: 'number' }, { n: 'x', t: 'info', html: '<p class="muted" style="margin:0;font-size:13px">Pour les canaux non reliés : chiffres à relever dans TikTok, LinkedIn ou sur le site, quelques jours après la publication.</p>' }], values: p.manuel || {}, onSubmit: v => editPub(p.id, x => { x.manuel = { portee: v.portee, interactions: v.interactions }; recalcPub(x); }, `a saisi les résultats de « ${p.titre} »`, 'Résultats enregistrés') }); },
   delPub: el => { const p = pubById(PID(el)); if (confirm('Supprimer la publication « ' + p.titre + ' » ?')) act(async () => { if (p.fb && p.fb.id && p.statut === 'prog' && !(await fbUnschedule(p))) toast('Pensez à supprimer aussi le post programmé dans Meta Business Suite.', true); await mutate(d => { d.publications = d.publications.filter(x => x.id !== p.id); }, `a supprimé la publication « ${p.titre} »`); go('#/publications'); }, 'Publication supprimée'); },
   pubCanaux: el => { const p = pubById(PID(el)); openForm({ title: 'Canaux de diffusion', fields: [{ n: 'canaux', l: 'Canaux', t: 'multi', o: canalOpts(), full: 1, req: 1 }], values: p, onSubmit: v => editPub(p.id, x => { x.canaux = v.canaux; x.textes = x.textes || {}; const src = Object.values(x.textes).find(t => t) || ''; v.canaux.forEach(k => { if (x.textes[k] == null) x.textes[k] = src; }); }, `a changé les canaux de « ${p.titre} »`) }); },
@@ -1429,14 +1417,6 @@ const A = {
   pickMedia: el => { const p = pubById(PID(el)); if (!D().medias.length) { toast('La médiathèque est vide : utilisez « Déposer un fichier ».', true); return; } openForm({ title: 'Médias de la publication', fields: [{ n: 'medias', l: 'Médiathèque', t: 'multi', o: D().medias.slice().sort((a, b) => (b.date || '').localeCompare(a.date || '')).map(m => [m.id, (m.titre || m.name) + ' · ' + marque(m.marque).nom + (m.droits !== 'ok' ? ' (droits à vérifier)' : '')]), full: 1 }], values: p, onSubmit: v => editPub(p.id, x => { x.medias = v.medias; }, `a choisi les médias de « ${p.titre} »`) }); },
   unlinkMedia: el => editPub(PID(el), x => { x.medias = (x.medias || []).filter(m => m !== el.dataset.m); }),
   uploadPubMedia: el => { const id = PID(el); mediaForm(ids => mutate(d => { const p = d.publications.find(x => x.id === id); p.medias = (p.medias || []).concat(ids); })); },
-  /* Demandes */
-  selDem: el => go('#/demandes/' + PID(el)),
-  shareForm: () => copy(location.origin + location.pathname.replace(/index\.html$/, '') + '#/demande', 'Lien copié : toute personne ayant accès au dossier pourra faire une demande.'),
-  acceptDem: el => { const x = D().demandes.find(y => y.id === PID(el)); const id = uid(); const mq = /cadet/i.test(x.pole) ? 'cadets' : /solidaire/i.test(x.pole) ? 'solidaires' : /geosecours/i.test(x.pole) ? 'geosecours' : 'assdca'; const can = /affiche/i.test(x.besoin) ? ['affiche'] : /site/i.test(x.besoin) ? ['site'] : /communiqué/i.test(x.besoin) ? ['presse'] : /newsletter/i.test(x.besoin) ? ['email'] : ['facebook'];
-    act(async () => { await mutate(d => { const y = d.demandes.find(z => z.id === x.id); y.statut = 'encours'; y.priseEnCharge = S.user.nom; d.publications.push({ id, titre: x.titre, marque: mq, statut: 'redac', canaux: can, date: x.pour, heure: '', redacteur: (me() || {}).id || '', campagne: '', demande: x.id, textes: Object.fromEntries(can.map(k => [k, ''])), medias: [], checklist: {}, comments: [{ par: x.demandeur, q: new Date().toISOString(), t: x.message }], creeLe: today(), creePar: S.user.nom }); }, `a accepté la demande « ${x.titre} »`); go('#/publication/' + id); }, 'Demande acceptée : publication créée'); },
-  replyDem: el => { const x = D().demandes.find(y => y.id === PID(el)); openForm({ title: 'Message', submit: 'Envoyer', fields: [{ n: 't', l: 'Votre message', t: 'textarea', rows: 4, req: 1, full: 1 }], onSubmit: v => act(() => mutate(d => { const y = d.demandes.find(z => z.id === x.id); (y.reponses = y.reponses || []).push({ par: S.user.nom, q: new Date().toISOString(), t: v.t }); if (isCom() && y.statut === 'nouvelle') y.statut = 'encours'; }, `a répondu à la demande « ${x.titre} »`), 'Message ajouté') }); },
-  doneDem: el => { const x = D().demandes.find(y => y.id === PID(el)); act(() => mutate(d => { const y = d.demandes.find(z => z.id === x.id); y.statut = 'livree'; y.livreeLe = today(); }, `a livré la demande « ${x.titre} »`), 'Demande livrée'); },
-  refuseDem: el => { const x = D().demandes.find(y => y.id === PID(el)); openForm({ title: 'Refuser la demande', submit: 'Refuser', fields: [{ n: 't', l: 'Motif (visible par le demandeur)', t: 'textarea', rows: 3, req: 1, full: 1 }], onSubmit: v => act(() => mutate(d => { const y = d.demandes.find(z => z.id === x.id); y.statut = 'refusee'; (y.reponses = y.reponses || []).push({ par: S.user.nom, q: new Date().toISOString(), t: 'Refusée : ' + v.t }); }, `a refusé la demande « ${x.titre} »`), 'Demande refusée') }); },
   /* Presse */
   newContact: () => contactForm(), editContact: el => contactForm(D().contacts.find(x => x.id === PID(el))),
   editCommunique: el => communiqueForm(D().communiques.find(x => x.id === PID(el))),
@@ -1458,6 +1438,17 @@ const A = {
   newPerson: () => personFormC(), editPerson: el => personFormC(person(PID(el))),
   refreshAcc: () => { S.acc = null; render(); },
   editPostes: () => { openForm({ title: 'Postes budgétaires', fields: [{ n: 'p', l: 'Un poste par ligne : Nom : description', t: 'textarea', rows: 9, full: 1 }], values: { p: D().reglages.postes.map(p => p.nom + ' : ' + (p.desc || '')).join('\n') }, onSubmit: v => act(() => mutate(d => { const old = d.reglages.postes; d.reglages.postes = v.p.split('\n').map(l => l.trim()).filter(Boolean).map(l => { const [nom, ...r] = l.split(':'); const n = nom.trim(); const ex = old.find(o => o.nom === n); return { id: ex ? ex.id : slug(n).toLowerCase().replace(/\s/g, '-') || uid(), nom: n, desc: r.join(':').trim() }; }); }, 'a modifié les postes budgétaires'), 'Postes enregistrés') }); },
+  editApprob: el => { const mq = marque(el.dataset.id); const ppl = D().personnes.slice().sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
+    openForm({ title: 'Approbation · ' + mq.nom, fields: [{ n: 'ap', l: 'Approbateurs', t: 'multi', o: ppl.map(p => [p.id, p.nom + ' · ' + ROLES[p.role][0]]), full: 1 }, { n: 'regle', l: 'Règle', t: 'select', o: [['un', 'Un seul approbateur suffit'], ['tous', 'Tous les approbateurs doivent approuver']], full: 1 }, { n: 'x', t: 'info', html: '<p class="muted" style="margin:0;font-size:13px">Sans approbateur, n\'importe quel membre du service communication peut approuver. Pour ajouter quelqu\'un à la liste, ajoutez-le d\'abord dans « Personnes et rôles ».</p>' }],
+      values: { ap: mq.approbateurs || [], regle: mq.regle || 'un' }, onSubmit: v => act(() => mutate(d => { const m = d.reglages.marques.find(x => x.id === mq.id); m.approbateurs = v.ap; m.regle = v.regle; }, `a modifié les approbateurs de ${mq.nom}`), 'Approbateurs enregistrés') }); },
+  newLogo: () => logoForm(),
+  editLogo: el => logoForm(D().reglages.charte.logos.find(x => x.id === PID(el))),
+  newCharteDoc: () => openForm({ title: 'Document de la charte', submit: 'Déposer', fields: [{ n: 'f', l: 'Fichier', t: 'file', req: 1, full: 1 }, { n: 'nom', l: 'Nom affiché', ph: 'ex. Charte graphique 2026', full: 1 }], onSubmit: v => act(async () => { const up = await store.upload('Charte/Documents', v.f[0]); await mutate(d => { d.reglages.charte.documents.push(Object.assign({ id: uid(), nom: v.nom || v.f[0].name.replace(/\.[^.]+$/, ''), date: today() }, up)); }, `a ajouté « ${v.nom || v.f[0].name} » à la charte`); }, 'Document ajouté') }),
+  delCharteDoc: el => { const x = D().reglages.charte.documents.find(y => y.id === PID(el)); if (confirm('Retirer « ' + x.nom + ' » de la charte ?')) act(async () => { try { await store.remove(x.itemId); } catch (e) { /* déjà supprimé */ } await mutate(d => { d.reglages.charte.documents = d.reglages.charte.documents.filter(y => y.id !== x.id); }, `a retiré « ${x.nom} » de la charte`); }, 'Document retiré'); },
+  editCouleurs: () => openForm({ title: 'Couleurs de la charte', fields: [{ n: 'c', l: 'Une couleur par ligne : Nom : #code', t: 'textarea', rows: 8, full: 1 }], values: { c: D().reglages.charte.couleurs.map(x => x.nom + ' : ' + x.hex).join('\n') }, onSubmit: v => { const cs = v.c.split('\n').map(l => l.trim()).filter(Boolean).map(l => { const m = l.match(/^(.*?)[\s:]*(#[0-9a-fA-F]{3,8})\s*$/); return m ? { nom: m[1].trim() || m[2], hex: m[2].toUpperCase() } : null; }); if (cs.some(x => !x)) { toast('Chaque ligne doit finir par un code couleur, par exemple : Bleu ASSDCA : #1C1C68', true); return; } act(() => mutate(d => { d.reglages.charte.couleurs = cs; }, 'a modifié les couleurs de la charte'), 'Couleurs enregistrées'); } }),
+  editPolices: () => openForm({ title: 'Typographies', fields: [{ n: 'titres', l: 'Police des titres' }, { n: 'textes', l: 'Police des textes' }], values: D().reglages.charte, onSubmit: v => act(() => mutate(d => { d.reglages.charte.titres = v.titres; d.reglages.charte.textes = v.textes; }, 'a modifié les typographies'), 'Typographies enregistrées') }),
+  editRegles: () => openForm({ title: 'Règles de communication', fields: [{ n: 'r', l: 'Une règle par ligne', t: 'textarea', rows: 10, full: 1 }], values: { r: D().reglages.charte.regles.join('\n') }, onSubmit: v => act(() => mutate(d => { d.reglages.charte.regles = v.r.split('\n').map(l => l.trim()).filter(Boolean); }, 'a modifié les règles de communication'), 'Règles enregistrées') }),
+  editMarques: () => { const mq = D().reglages.marques; const f = []; const vals = {}; mq.forEach(m => { f.push({ n: 'c_' + m.id, l: m.nom + ' · couleur', t: 'color' }, { n: 't_' + m.id, l: 'Ton', full: 1 }); vals['c_' + m.id] = m.couleur; vals['t_' + m.id] = m.ton; }); openForm({ title: 'Marques et tons', fields: f, values: vals, onSubmit: v => act(() => mutate(d => { d.reglages.marques.forEach(m => { m.couleur = v['c_' + m.id] || m.couleur; m.ton = v['t_' + m.id]; }); }, 'a modifié les marques et leurs tons'), 'Marques enregistrées') }); },
   copyVal: el => copy(el.dataset.v, el.dataset.v + ' copié')
 };
 const curTab = p => S.sel.ptab && (p.canaux || []).includes(S.sel.ptab) ? S.sel.ptab : (p.canaux || [])[0];
@@ -1465,7 +1456,7 @@ const closeModal = () => { document.getElementById('modal-root').innerHTML = '';
 
 
 /* ---------- Navigation ---------- */
-const COM_ONLY = ['publications', 'publication', 'campagnes', 'campagne', 'presse', 'newsletter', 'stats', 'budget'];
+const COM_ONLY = ['campagnes', 'campagne', 'presse', 'newsletter', 'stats', 'budget'];
 function parseRoute() {
   const h = location.hash.replace(/^#\/?/, '');
   const [name, id] = h.split('/');
@@ -1476,7 +1467,6 @@ window.addEventListener('hashchange', () => {
   const prev = S.route;
   S.route = parseRoute();
   if (prev.name !== S.route.name || prev.id !== S.route.id) { if (S.route.name === 'publication' && prev.id !== S.route.id) S.sel.ptab = null; window.scrollTo(0, 0); }
-  if (S.route.name === 'demande') { location.replace('#/demandes'); setTimeout(demandeForm, 50); return; }
   closeModal();
   render();
 });
@@ -1503,7 +1493,7 @@ function render() {
   if (!S.loaded) return;
   let n = S.route.name;
   if (!isCom() && COM_ONLY.includes(n)) n = 'home';
-  const views = { home: vHome, calendrier: vCalendrier, publications: vPublications, publication: vPublication, demandes: vDemandes, medias: vMedias, campagnes: vCampagnes, campagne: vCampagne, presse: vPresse, newsletter: S.route.id ? vNewsletter : vNewsletters, stats: vStats, budget: vBudget, charte: vCharte, parametres: vParametres };
+  const views = { home: vHome, calendrier: vCalendrier, publications: vPublications, publication: vPublication, medias: vMedias, campagnes: vCampagnes, campagne: vCampagne, presse: vPresse, newsletter: S.route.id ? vNewsletter : vNewsletters, stats: vStats, budget: vBudget, charte: vCharte, parametres: vParametres };
   const a = document.activeElement;
   const keep = a && a.id === 'q' ? { v: a.value, s: a.selectionStart } : null;
   const y = window.scrollY;
@@ -1520,8 +1510,7 @@ function search(q) {
   if (q.length < 2) { box.hidden = true; return; }
   const m = s => String(s || '').toLowerCase().includes(q);
   const d = D(), com = isCom(), r = [];
-  if (com) d.publications.filter(p => m(p.titre) || Object.values(p.textes || {}).some(m)).slice(0, 6).forEach(p => r.push([`#/publication/${p.id}`, 'send', p.titre, 'Publication · ' + PSTAT[p.statut][0]]));
-  d.demandes.filter(x => (com || x.email === S.user.email) && (m(x.titre) || m(x.message) || m(x.demandeur))).slice(0, 5).forEach(x => r.push([`#/demandes/${x.id}`, 'inbox', x.titre, 'Demande · ' + (x.demandeur || '')]));
+  d.publications.filter(p => m(p.titre) || Object.values(p.textes || {}).some(m)).slice(0, 6).forEach(p => r.push([`#/publication/${p.id}`, 'send', p.titre, 'Publication · ' + PSTAT[p.statut][0]]));
   if (com) d.campagnes.filter(c => m(c.nom)).forEach(c => r.push([`#/campagne/${c.id}`, 'flag', c.nom, 'Campagne']));
   d.medias.filter(x => m(x.titre) || m(x.name) || (x.tags || []).some(m)).slice(0, 5).forEach(x => r.push([`#/medias`, 'image', x.titre || x.name, 'Média · ' + marque(x.marque).nom, x.id]));
   if (com) d.contacts.filter(c => m(c.media) || m(c.nom)).slice(0, 4).forEach(c => r.push(['#/presse', 'news', c.media, 'Contact presse' + (c.nom ? ' · ' + c.nom : '')]));
@@ -1544,7 +1533,6 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const el = e.target, id = S.route.id;
   if (el.classList.contains('fsel') && el.dataset.f) { S.filt[el.dataset.f] = el.value; render(); return; }
-  if (el.dataset.valid) { act(() => mutate(d => { d.reglages.marques.find(m => m.id === el.dataset.valid).validateur = el.value; }, 'a modifié la validation d\'une marque'), 'Validation enregistrée'); return; }
   if (el.dataset.pf) { const v = el.value.trim(); if (v) editPub(id, x => { x.titre = v; }); return; }
   if (el.dataset.pt) { editPub(id, x => { x.textes = x.textes || {}; x.textes[el.dataset.pt] = el.value; }); return; }
   if (el.dataset.chk) { editPub(id, x => { x.checklist = x.checklist || {}; x.checklist[el.dataset.chk] = el.checked; }); return; }
@@ -1575,7 +1563,7 @@ document.addEventListener('drop', e => {
   const id = e.dataTransfer.getData('text/plain'); const p = pubById(id); if (!p) return;
   if (z.dataset.dropday) { const dt = z.dataset.dropday; if (dt !== p.date) editPub(id, x => { x.date = dt; }, `a déplacé « ${p.titre} » au ${fmtD(dt)}`, 'Date changée : ' + fmtD(dt)); return; }
   let st = z.dataset.drop; if (st === p.statut || (st === 'redac' && p.statut === 'revoir')) return;
-  if (st === 'prog' && !canValidate(p)) { toast('Seul le validateur de la marque peut programmer cette publication.', true); render(); return; }
+  if (st === 'prog' && p.statut !== 'pub') { toast('Une publication passe en « Programmée » par l\'approbation : ouvrez-la et cliquez sur « Approuver ».', true); render(); return; }
   editPub(id, x => { x.statut = st; if (st === 'prog') { x.validePar = S.user.nom; x.valideLe = today(); } if (st === 'pub' && !x.date) x.date = today(); }, `a passé « ${p.titre} » à « ${PSTAT[st][0]} »`);
 });
 // Actualisation automatique des modifications des autres
@@ -1613,7 +1601,7 @@ function loginScreen(err) {
     ${err ? `<p style="color:#B42318;font-size:14px;margin:0">${esc(err)}</p>` : ''}
     <button class="btn p" id="login" style="width:100%;max-width:340px;min-height:54px;font-size:16px">Se connecter avec Microsoft 365</button>
     <span class="muted" style="font-size:13px">Un accès manquant ? Contactez le service communication.</span><span class="muted" style="font-size:11px">version ${APP_VERSION}</span></div>
-    <div class="b">${li('cal', 'Calendrier éditorial', 'Toutes les publications de l’ASSDCA, des Solidaires, des Cadets et de Geosecours au même endroit.')}${li('inbox', 'Demandes des pôles', 'Chacun demande une affiche, un post ou un reportage, et suit sa demande.')}${li('check', 'Validation', 'Rien ne part sans la validation du responsable de la marque.')}${li('folder', 'Les données restent chez nous', 'Tout est enregistré dans le dossier SharePoint de l’association.')}</div>
+    <div class="b">${li('cal', 'Calendrier éditorial', 'Toutes les publications de l’ASSDCA, des Solidaires, des Cadets et de Geosecours au même endroit.')}${li('check', 'Approbation', 'Rien ne part sans l’accord des approbateurs de la marque.')}${li('image', 'Logos et charte', 'Les logos, couleurs et règles de l’association toujours à jour.')}${li('folder', 'Les données restent chez nous', 'Tout est enregistré dans le dossier SharePoint de l’association.')}</div>
   </div></div>`;
   document.getElementById('login').onclick = () => store.login();
 }
@@ -1631,8 +1619,8 @@ async function start() {
     S.user = await store.init();
     if (!S.user) { loginScreen(); return; }
     await loadData();
-    if (S.route.name === 'demande') { location.replace('#/demandes'); S.route = parseRoute(); render(); demandeForm(); }
-    else render();
+    if (S.route.name === 'demande' || S.route.name === 'demandes') { location.replace('#/'); S.route = parseRoute(); }
+    render();
     if (S.metaMsg) toast(S.metaMsg, true);
     if (S.metaJust) { S.metaJust = false; act(async () => { try { if (!(D().reglages.meta || {}).pageId) await choosePage(); if ((D().reglages.meta || {}).pageId) S.metaRes = await metaSync(); } catch (e) { throw metaErr(e); } }).then(() => { if (S.metaRes != null) toast(`Facebook connecté : statistiques mises à jour pour ${S.metaRes} publication${S.metaRes > 1 ? 's' : ''}`); S.metaRes = null; }); }
     if (!DEMO) store.backup({ date: new Date().toISOString(), par: S.user.nom, data: S.data }).catch(() => { /* au prochain passage */ });
