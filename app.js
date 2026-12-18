@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 2;
+const APP_VERSION = 3;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -405,24 +405,24 @@ const mthumb = (m, h = 110, cls = '') => { const mq = marque(m.marque); return `
 
 /* ---------- Coquille ---------- */
 const NAV = [['home', 'Accueil', 'home', '#/', 1], ['calendrier', 'Calendrier', 'cal', '#/calendrier', 0], ['publications', 'Publications', 'send', '#/publications', 1], ['demandes', 'Demandes', 'inbox', '#/demandes', 0], ['medias', 'Médiathèque', 'image', '#/medias', 0], ['campagnes', 'Campagnes', 'flag', '#/campagnes', 1], ['presse', 'Presse', 'news', '#/presse', 1], ['newsletter', 'Newsletter', 'mail', '#/newsletter', 1], ['stats', 'Statistiques', 'chart', '#/stats', 1], ['budget', 'Budget', 'euro', '#/budget', 1]];
+const GROUPS = [['Au quotidien', ['home', 'calendrier', 'publications', 'demandes']], ['Ressources', ['medias', 'campagnes', 'presse', 'newsletter']], ['Pilotage', ['stats', 'budget']]];
 const SECT = { publication: 'publications', campagne: 'campagnes', newsletter: 'newsletter', charte: 'charte', parametres: 'parametres' };
 function shell(content, crumb) {
   const n = S.route.name, sec = SECT[n] || n;
   const com = isCom();
   const nb = { demandes: D().demandes.filter(d => d.statut === 'nouvelle').length, home: com ? D().publications.filter(p => p.statut === 'valid' && canValidate(p)).length : 0 };
   const items = NAV.filter(x => com || !x[4]);
-  const item = ([k, l, i, h], s) => `<a href="${h}" class="${sec === k ? 'on' : ''}">${ic(i, s)}<span>${l}</span>${nb[k] ? `<span class="badge">${nb[k]}</span>` : ''}</a>`;
+  const item = ([k, l, i, h], s) => `<a href="${h}" class="${sec === k ? 'on' : ''}" title="${l}">${ic(i, s)}<span>${l}</span>${nb[k] ? `<span class="badge">${nb[k]}</span>` : ''}</a>`;
   const mob = com ? [items[0], items[2], items[3]] : items.slice(0, 3);
   return `<div class="shell">
-  <aside class="rail" aria-label="Navigation principale">
-    <a href="#/" class="rlogo" title="Accueil"><img src="logo.png" alt="Logo ASSDCA"></a>
-    <span class="rtag">COMMUNICATION</span>
-    <nav>${items.map(x => item(x, 19)).join('')}</nav>
-    <button class="radd" data-a="addMenu" aria-label="Créer" title="Créer une publication, une demande, un média…">${ic('plus', 26)}</button>
-    <div class="rfoot">
-      <a href="#/charte" class="rca${sec === 'charte' ? ' on' : ''}" title="Charte et modèles">${ic('palette', 18)}<span>Charte</span></a>
-      <a href="#/parametres" class="rset${sec === 'parametres' ? ' on' : ''}" aria-label="Paramètres" title="Paramètres">${ic('settings', 20)}</a>
-      <button class="rme" data-a="logout" title="${esc(S.user.nom)} · ${DEMO ? 'effacer la démonstration' : 'se déconnecter'}">${av(S.user.nom, 36)}</button>
+  <aside class="side" aria-label="Navigation principale">
+    <a href="#/" class="sbrand" title="Accueil"><img src="logo.png" alt="Logo ASSDCA"><span><b>ASSDCA</b><small>Communication</small></span></a>
+    <button class="sadd" data-a="addMenu" title="Créer une publication, une demande, un média…">${ic('plus', 20)}<span>Créer</span></button>
+    <nav>${GROUPS.map(([g, ks]) => { const its = items.filter(x => ks.includes(x[0])); return its.length ? `<span class="sg">${g}</span>${its.map(x => item(x, 19)).join('')}` : ''; }).join('')}</nav>
+    <div class="sfoot">
+      <a href="#/charte" class="${sec === 'charte' ? 'on' : ''}" title="Charte et modèles">${ic('palette', 19)}<span>Charte</span></a>
+      <a href="#/parametres" class="${sec === 'parametres' ? 'on' : ''}" title="Paramètres">${ic('settings', 19)}<span>Paramètres</span></a>
+      <button class="sme" data-a="logout" title="${esc(S.user.nom)} · ${DEMO ? 'effacer la démonstration' : 'se déconnecter'}">${av(S.user.nom, 30)}<span>${esc(S.user.nom)}</span></button>
     </div>
   </aside>
   <div class="main">

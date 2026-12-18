@@ -727,19 +727,38 @@ textarea.titlein{resize:none;field-sizing:content;line-height:1.25;font-family:M
 .kv>span{flex:none}
 .kv .fsel{min-width:0;flex:1 1 auto;max-width:62%}
 .addit{text-decoration:none}
-/* Rail : le menu ne s'écrase plus sur les écrans peu hauts */
-.rail{overflow:hidden}
-.rail>*{flex:none}
-.rail nav{flex:1 1 auto;min-height:0;overflow-y:auto;scrollbar-width:none;padding:2px 0}
-.rail nav::-webkit-scrollbar{display:none}
-.rail nav a{width:76px;min-height:58px;font-size:12px}
-.rfoot{margin-top:8px}
-@media (max-height:900px){
-  .rail{padding:10px 10px;gap:6px}
-  .rail .rlogo img{width:42px;height:42px;margin-bottom:4px}
-  .rail nav{gap:3px}
-  .rail nav a{min-height:50px;gap:3px}
-  .radd{margin-top:6px;width:52px;height:46px}
-  .rca{min-height:46px}
-  .rfoot{gap:6px}
+/* Barre latérale */
+.side{width:228px;flex:none;background:var(--navy);color:#fff;padding:16px 12px 12px;display:flex;flex-direction:column;gap:12px;position:sticky;top:0;height:100vh;z-index:6;box-sizing:border-box}
+.sbrand{display:flex;align-items:center;gap:10px;text-decoration:none;color:#fff;padding:0 4px}
+.sbrand img{width:44px;height:44px;border-radius:50%;background:#fff;flex:none}
+.sbrand span{display:flex;flex-direction:column;line-height:1.15}
+.sbrand b{font-family:Montserrat,sans-serif;font-weight:800;font-size:17px;letter-spacing:.4px}
+.sbrand small{font-size:12px;color:#C9CBE6}
+.sadd{display:flex;align-items:center;justify-content:center;gap:8px;min-height:42px;border:0;border-radius:12px;background:#2EC4B6;color:var(--navy);font-weight:800;font-size:14px;cursor:pointer;flex:none}
+.sadd:hover{filter:brightness(1.05)}
+.side nav{flex:1 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:2px;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.25) transparent}
+.side .sg{font-size:10.5px;font-weight:800;letter-spacing:1px;text-transform:uppercase;color:#A9ABD6;padding:10px 10px 4px}
+.side .sg:first-child{padding-top:2px}
+.side nav a,.sfoot a{display:flex;align-items:center;gap:11px;min-height:38px;padding:0 10px;border-radius:10px;text-decoration:none;color:#E4E5F5;font-size:14px;font-weight:600;position:relative;white-space:nowrap}
+.side nav a:hover,.sfoot a:hover{background:rgba(255,255,255,.09)}
+.side nav a.on,.sfoot a.on{background:#fff;color:var(--navy);font-weight:700}
+.side .badge{margin-left:auto;min-width:20px;height:20px;border-radius:10px;background:#F04438;color:#fff;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center;padding:0 6px}
+.sfoot{flex:none;display:flex;flex-direction:column;gap:2px;border-top:1px solid rgba(255,255,255,.14);padding-top:8px}
+.sme{display:flex;align-items:center;gap:10px;border:0;background:none;color:#E4E5F5;padding:6px 8px;border-radius:10px;cursor:pointer;font:inherit;font-size:13px;text-align:left;min-width:0}
+.sme:hover{background:rgba(255,255,255,.09)}
+.sme span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sme .av{border:2px solid rgba(255,255,255,.6)}
+@media (max-height:760px){.side{gap:8px;padding-top:10px}.side nav a,.sfoot a{min-height:34px}.side .sg{padding:7px 10px 2px}.sbrand img{width:36px;height:36px}}
+/* Écrans moyens (Fold ouvert, tablette) : barre compacte, icônes seules */
+@media (min-width:861px) and (max-width:1180px){
+  .side{width:72px;padding:12px 10px;align-items:stretch}
+  .sbrand{justify-content:center;padding:0}.sbrand span{display:none}
+  .sadd span,.side nav a span:not(.badge),.sfoot a span,.sme span{display:none}
+  .sadd{min-height:44px}
+  .side .sg{font-size:0;padding:6px 0 0;border-top:1px solid rgba(255,255,255,.14);margin:4px 6px 0}
+  .side .sg:first-child{border:0;margin:0;padding:0}
+  .side nav a,.sfoot a{justify-content:center;padding:0;min-height:42px}
+  .side .badge{position:absolute;top:2px;right:2px;min-width:16px;height:16px;font-size:10px;padding:0 4px}
+  .sme{justify-content:center;padding:6px 0}
 }
+@media (max-width:860px){.side{display:none}}
