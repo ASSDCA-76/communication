@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 20;
+const APP_VERSION = 21;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -869,6 +869,37 @@ function coverNote(cols) {
   return `Les années antérieures à ${d0.slice(0, 4) === y ? y : +d0.slice(0, 4) + 1} ne figurent pas : l'application ne contient les publications qu'à partir du ${fmtD(d0)}. Importez l'historique Facebook et Instagram sur 2 ou 3 ans pour les comparer.`;
 }
 const bilanCols = y => statYears().filter(x => x <= y).slice(0, 4).reverse().map(yearData).filter((c, i, a) => i === a.length - 1 || (c.ok && (c.n || c.real)));
+/* Graphique mois par mois : courbe de l'année, année précédente en pointillés gris pour comparer */
+// Échelle lisible : 4 intervalles égaux, pas entier (1, 2, 2,5, 3, 4, 5 × 10ⁿ)
+const niceMax = v => { const raw = Math.max(v, 1) / 4; const p = Math.pow(10, Math.floor(Math.log10(raw))); const step = [1, 2, 2.5, 3, 4, 5, 10].map(k => k * p).find(st => st >= raw && Number.isInteger(st)) || Math.ceil(raw); return step * 4; };
+function monthChart(cur, old, y, y0, met) {
+  const lastM = y === today().slice(0, 4) ? +today().slice(5, 7) : y > today().slice(0, 4) ? 0 : 12;
+  const c = cur.slice(0, lastM);
+  const top = niceMax(Math.max(1, ...c, ...(old || [])) * 1.12);
+  const X = i => (i + 0.5) * 100 / 12, Y = v => 100 - v * 100 / top;
+  const line = arr => arr.map((v, i) => `${(X(i) * 12).toFixed(1)},${(Y(v) * 10).toFixed(1)}`).join(' ');
+  const area = c.length ? `${(X(0) * 12).toFixed(1)},1000 ${line(c)} ${(X(c.length - 1) * 12).toFixed(1)},1000` : '';
+  const unit = met === 'n' ? 'publication' : met === 'portee' ? 'personne touchée' : 'interaction';
+  const fmt = v => `${nf(v)} ${unit}${v > 1 ? 's' : ''}`;
+  const best = c.length ? c.indexOf(Math.max(...c)) : -1;
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map(t => t * top);
+  return `<div class="lc" role="img" aria-label="Évolution mensuelle ${y}${old ? ' comparée à ' + y0 : ''}">
+    <div class="lc-y">${ticks.slice().reverse().map(t => `<span>${nf(t)}</span>`).join('')}</div>
+    <div class="lc-plot">
+      ${ticks.map(t => `<i class="lc-g" style="top:${Y(t)}%"></i>`).join('')}
+      <svg viewBox="0 0 1200 1000" preserveAspectRatio="none" aria-hidden="true">
+        ${c.length ? `<polygon points="${area}" fill="#1C1C68" fill-opacity=".07"/>` : ''}
+        ${old ? `<polyline points="${line(old)}" fill="none" stroke="#7A8494" stroke-width="2" stroke-dasharray="6 5" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>` : ''}
+        ${c.length ? `<polyline points="${line(c)}" fill="none" stroke="#1C1C68" stroke-width="2.5" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/>` : ''}
+      </svg>
+      ${c.map((v, i) => `<b class="lc-d" style="left:${X(i)}%;top:${Y(v)}%"></b>`).join('')}
+      ${best >= 0 && c[best] ? `<span class="lc-v" style="left:${X(best)}%;top:${Y(c[best])}%">${nf(c[best])}</span>` : ''}
+      ${MOIS.map((m, i) => `<div class="lc-h" style="left:${i * 100 / 12}%"><div class="lc-tip"><b>${MOIS_L[i]}</b>${i < lastM ? `<span><i style="background:#1C1C68"></i>${y} : ${fmt(cur[i])}</span>` : `<span class="muted">${y} : à venir</span>`}${old ? `<span><i style="background:#7A8494"></i>${y0} : ${fmt(old[i])}</span>` : ''}</div></div>`).join('')}
+    </div>
+    <div class="lc-x">${MOIS.map(m => `<span>${m}</span>`).join('')}</div>
+  </div>
+  <div class="lc-leg"><span><i class="ln"></i>${y}</span>${old ? `<span><i class="ln dash"></i>${y0}</span>` : ''}<span class="muted">Survolez un mois pour le détail.</span></div>`;
+}
 function vStats() {
   const y = S.filt.annee, y0 = String(+y - 1);
   const cur = yearData(y), old = yearData(y0);
@@ -889,8 +920,7 @@ function vStats() {
   <div class="kpis">${k(cur.n, 'publications parues', cur.n, old.n)}${k(nf(cur.portee), 'personnes touchées', cur.portee, old.portee)}${k(nf(cur.inter), 'interactions', cur.inter, old.inter)}${F.actif ? k(pct1(cur.eng), 'taux d\'engagement', cur.eng, old.eng) : k(cur.presse, 'retombées presse', cur.presse, old.presse)}</div>
   ${!cmpOk && old.n + cur.n ? `<div class="notice">${ic('alert', 18)}<span>${old.ok ? `${y} est incomplète dans l'application` : `${y0} est incomplète dans l'application (publications enregistrées à partir du ${fmtD(dataStart())})`} : les évolutions ne sont pas calculées. ${metaLinked() ? '<button class="btn sm" data-a="metaImport">Importer l\'historique sur 2 ou 3 ans</button>' : 'Importez l\'historique Facebook et Instagram pour comparer les années.'}</span></div>` : ''}
   <section class="card">${hd(cmpOk ? `Mois par mois : ${y} et ${y0}` : `Mois par mois : ${y}`, null, null, `<div class="seg" style="min-width:300px">${[['n', 'Publications'], ['portee', 'Personnes'], ['inter', 'Interactions']].map(([a, l]) => `<button class="${met === a ? 'on' : ''}" data-a="smet" data-v="${a}">${l}</button>`).join('')}</div>`)}
-    <div class="vbars vcmp">${cur.mois.map((m, i) => `<div class="vb" title="${MOIS_L[i]} : ${nf(m[met])} en ${y}, ${nf(old.mois[i][met])} en ${y0}"><span class="vv">${m[met] ? nf(m[met]) : ''}</span><div class="pair">${cmpOk ? `<i class="o" style="height:${old.mois[i][met] * 100 / mx}%"></i>` : ''}<i style="height:${m[met] * 100 / mx}%"></i></div><span class="vl">${MOIS[i]}</span></div>`).join('')}</div>
-    <div class="chips" style="font-size:12.5px;color:#475467"><span><i class="lg" style="background:#1C1C68"></i>${y}</span>${cmpOk ? `<span><i class="lg" style="background:#B8BCE0"></i>${y0}</span>` : ''}</div></section>
+    ${monthChart(cur.mois.map(m => m[met]), cmpOk ? old.mois.map(m => m[met]) : null, y, y0, met)}</section>
   <section class="card">${hd('Bilan annuel comparé', null, null, `<span class="muted" style="font-size:12.5px">${cols.length > 1 ? cols.length + ' années' : 'les années précédentes apparaîtront ici'}</span>`)}<div class="tblw">${bilanTable(cols, true)}</div>${coverNote(cols) ? `<p class="muted" style="margin:0;font-size:12.5px">${coverNote(cols)}</p>` : ''}</section>
   <div class="cgrid">
     <section class="card">${hd('Par canal en ' + y)}${cur.canaux.length ? `<div class="tblw"><table class="tbl"><thead><tr><th>Canal</th><th>Publ.</th><th>Personnes</th><th>Interactions</th><th>vs ${y0}</th></tr></thead><tbody>${cur.canaux.map(x => { const o = old.canaux.find(c => c.k === x.k); return `<tr><td>${cchip(x.k, 18)} ${CANAUX[x.k][0]}</td><td>${x.n}</td><td>${x.r ? nf(x.r) : '—'}</td><td>${x.i ? nf(x.i) : '—'}</td><td>${!cmpOk ? '—' : o ? evoTxt(x.r || x.n, o.r || o.n) || '—' : '<span class="muted">nouveau</span>'}</td></tr>`; }).join('')}</tbody></table></div>` : '<p class="muted hempty">Aucune publication parue cette année.</p>'}</section>

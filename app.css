@@ -781,3 +781,26 @@ textarea.titlein{resize:none;field-sizing:content;line-height:1.25;font-family:M
 .empty2{display:flex;gap:12px;align-items:center;color:var(--muted);font-size:13.5px;background:#F7F8FC;border-radius:12px;padding:14px}.empty2 p{margin:0}
 .sfilt{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.sfilt .fsel{min-width:0;flex:0 1 auto}
 @media (max-width:860px){.sfilt .fsel{flex:1 1 140px}}
+
+/* Courbe mois par mois */
+.lc{display:grid;grid-template-columns:auto 1fr;grid-template-rows:220px auto;column-gap:10px;margin-top:6px}
+.lc-y{display:flex;flex-direction:column;justify-content:space-between;align-items:flex-end;font-size:11.5px;color:#667085;margin:-7px 0;font-variant-numeric:tabular-nums}
+.lc-plot{position:relative;border-bottom:1px solid #D0D5DD}
+.lc-plot svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.lc-g{position:absolute;left:0;right:0;border-top:1px solid #EEF0F3}
+.lc-d{position:absolute;width:8px;height:8px;margin:-4px 0 0 -4px;border-radius:50%;background:#1C1C68;box-shadow:0 0 0 2px #fff;pointer-events:none}
+.lc-v{position:absolute;transform:translate(-50%,-150%);font-size:12px;font-weight:800;color:#101828;pointer-events:none;white-space:nowrap}
+.lc-h{position:absolute;top:0;bottom:0;width:calc(100% / 12)}
+.lc-h:hover{background:rgba(28,28,104,.05)}
+.lc-tip{display:none;position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);background:#101828;color:#fff;border-radius:8px;padding:8px 10px;font-size:12px;white-space:nowrap;z-index:5;flex-direction:column;gap:3px;box-shadow:0 6px 16px rgba(0,0,0,.2)}
+.lc-tip i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+.lc-tip .muted{color:#98A2B3}
+.lc-h:hover .lc-tip{display:flex}
+.lc-h:first-child .lc-tip,.lc-h:nth-child(2) .lc-tip{left:0;transform:none}
+.lc-h:last-child .lc-tip,.lc-h:nth-last-child(2) .lc-tip{left:auto;right:0;transform:none}
+.lc-plot>.lc-h{top:0}
+.lc-x{grid-column:2;display:grid;grid-template-columns:repeat(12,1fr);font-size:11.5px;color:#667085;text-align:center;padding-top:6px}
+.lc-leg{display:flex;gap:16px;align-items:center;flex-wrap:wrap;font-size:12.5px;color:#344054;margin-top:4px}
+.lc-leg .ln{display:inline-block;width:22px;height:0;border-top:2.5px solid #1C1C68;margin-right:6px;vertical-align:middle}
+.lc-leg .ln.dash{border-top:2px dashed #7A8494}
+@media (max-width:860px){.lc{grid-template-rows:180px auto}.lc-x span:nth-child(even){visibility:hidden}.lc-leg .muted{display:none}}
