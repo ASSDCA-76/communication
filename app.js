@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 17;
+const APP_VERSION = 18;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -1261,7 +1261,8 @@ const cibleCanal = c => c.startsWith('k:') ? c.slice(2) : ((compteById(c.slice(2
 const cibleLabel = c => { if (c.startsWith('k:')) return (CANAUX[c.slice(2)] || [''])[0]; const x = compteById(c.slice(2)); return x ? `${CANAUX[x.canal][0]} · ${x.nom}` : ''; };
 // Cibles d'une publication (les anciennes publications n'ont que des canaux : on choisit le compte de leur marque)
 const pubCibles = p => { if ((p.cibles || []).length) return p.cibles.filter(c => cibleCanal(c)); return (p.canaux || []).map(k => { const cs = allComptes().filter(c => c.canal === k); const c = cs.find(x => x.marque === p.marque) || (cs.length === 1 ? cs[0] : null); return c ? 'c:' + c.id : 'k:' + k; }); };
-const defCibles = mq => ['facebook'].map(k => { const cs = allComptes().filter(x => x.canal === k); const c = cs.find(x => x.marque === mq) || cs[0]; return c ? 'c:' + c.id : 'k:' + k; });
+// Par défaut, seule la Page Facebook de la marque est cochée ; sans Page pour la marque, rien n'est coché (jamais la Page d'une autre marque)
+const defCibles = mq => { const cs = allComptes().filter(x => x.canal === 'facebook'); if (!cs.length) return ['k:facebook']; const c = cs.find(x => x.marque === mq); return c ? ['c:' + c.id] : []; };
 const canauxOf = cibles => [...new Set(cibles.map(cibleCanal).filter(Boolean))];
 const compteName = (p, k) => { const c = pubCibles(p).find(x => cibleCanal(x) === k && x.startsWith('c:')); const x = c && compteById(c.slice(2)); return x ? x.nom : ''; };
 const mediaSub = mq => 'Medias/' + slug(marque(mq).nom || 'Divers');
