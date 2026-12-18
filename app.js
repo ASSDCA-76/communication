@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 12;
+const APP_VERSION = 13;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -155,6 +155,7 @@ const DemoStore = {
     return { itemId: 'd' + uid(), name: file.name, webUrl: url, thumb: url, size: file.size, mime: file.type };
   },
   async thumb(m) { return m.thumb || ''; },
+  async sendMail(to) { DemoStore.sent = (DemoStore.sent || []).concat([to]); },
   async blob(m) { if (!m.webUrl || !m.webUrl.startsWith('data:')) return null; return (await fetch(m.webUrl)).blob(); },
   async remove() { /* rien en démonstration */ },
   async listAccess() { const db = this.db(); return db.acc || [{ id: 'own', roles: ['owner'], nom: 'Utilisateur démo', email: 'demo@assdca.local', type: 'user' }]; },
@@ -176,6 +177,16 @@ const GraphStore = {
     const req = { scopes: scopes || SCOPES, account: this.account };
     try { return (await this.app.acquireTokenSilent(req)).accessToken; }
     catch (e) { if (quiet) throw { code: 'consent' }; await this.app.acquireTokenRedirect(req); throw e; }
+  },
+  async mailToken() {
+    const req = { scopes: ['Mail.Send'], account: this.account };
+    try { return (await this.app.acquireTokenSilent(req)).accessToken; }
+    catch (e) { try { return (await this.app.acquireTokenPopup(req)).accessToken; } catch (e2) { throw { code: 'mailconsent', msg: 'Autorisation d\'envoi d\'e-mails refusée ou fenêtre bloquée.' }; } }
+  },
+  async sendMail(to, subject, html) {
+    const tok = await this.mailToken();
+    const r = await fetch(G + '/me/sendMail', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ message: { subject, body: { contentType: 'HTML', content: html }, toRecipients: to.map(a => ({ emailAddress: { address: a } })) }, saveToSentItems: true }) });
+    if (!r.ok) { let msg = ''; try { msg = (await r.json()).error.message; } catch (e) { /* vide */ } throw { code: r.status, msg }; }
   },
   async gf(path, opt = {}) {
     const tok = await this.token(opt.scopes, opt.quiet);
@@ -951,7 +962,7 @@ function vParametres() {
     <section class="card">${hd('Personnes et rôles', d.personnes.length, null, adm ? `<button class="btn sm p" data-a="newPerson">${ic('plus', 14)}Ajouter</button>` : '')}
       ${d.personnes.slice().sort((a, b) => a.nom.localeCompare(b.nom, 'fr')).map(p => `<div class="row">${av(p.id, 32)}<span class="t"><b>${esc(p.nom)}</b><small>${esc(p.email || '')}</small></span>${pill([ROLES[p.role][0], p.role === 'demandeur' ? '#475467' : '#1C1C68', p.role === 'demandeur' ? '#F2F4F7' : '#E8E8F3'])}${adm ? `<button class="btn sm" data-a="editPerson" data-id="${p.id}" aria-label="Modifier">${ic('edit', 14)}</button>` : ''}</div>`).join('') || '<p class="muted hempty">Personne pour l\'instant.</p>'}
       <p class="muted" style="margin:0;font-size:12.5px">${Object.values(ROLES).map(r => `<b>${r[0]}</b> : ${r[1]}`).join(' · ')}.</p></section>
-    <section class="card">${hd('Approbation par marque')}${d.reglages.marques.map(m => `<div class="row"><span class="cic" style="background:${m.couleur}">${esc(initials(m.nom))}</span><span class="t"><b>${esc(m.nom)}</b><small>${approvers(m).length ? esc(approvers(m).map(pname).join(', ')) + (approvers(m).length > 1 ? (m.regle === 'tous' ? ' · tous doivent approuver' : ' · un seul suffit') : '') : 'Pas d\'approbateur désigné : le service communication approuve'}</small></span>${adm ? `<button class="btn sm" data-a="editApprob" data-id="${m.id}">${ic('edit', 14)}</button>` : ''}</div>`).join('')}<p class="muted" style="margin:0;font-size:12.5px">Une publication soumise ne part qu'une fois approuvée selon la règle de sa marque.</p></section>
+    <section class="card">${hd('Approbation par marque')}${d.reglages.marques.map(m => `<div class="row"><span class="cic" style="background:${m.couleur}">${esc(initials(m.nom))}</span><span class="t"><b>${esc(m.nom)}</b><small>${approvers(m).length ? esc(approvers(m).map(pname).join(', ')) + (approvers(m).length > 1 ? (m.regle === 'tous' ? ' · tous doivent approuver' : ' · un seul suffit') : '') : 'Pas d\'approbateur désigné : le service communication approuve'}</small></span>${adm ? `<button class="btn sm" data-a="editApprob" data-id="${m.id}">${ic('edit', 14)}</button>` : ''}</div>`).join('')}<label class="cbrow"><input type="checkbox" class="check" data-notif="1" ${D().reglages.notifMail !== false ? 'checked' : ''} ${adm ? '' : 'disabled'}>Prévenir par e-mail : les approbateurs quand une publication est soumise, le rédacteur quand elle est approuvée ou renvoyée</label><p class="muted" style="margin:0;font-size:12.5px">Une publication soumise ne part qu'une fois approuvée selon la règle de sa marque. Les e-mails partent de la messagerie de la personne qui fait l'action ; Microsoft lui demande son autorisation la première fois.</p></section>
     ${adm ? `<section class="card">${hd('Accès au dossier SharePoint', acc ? acc.length : null, null, `<button class="btn sm" data-a="refreshAcc">${ic('refresh', 14)}</button>`)}${!acc ? '<p class="muted hempty">Chargement…</p>' : acc.map(a => `<div class="row">${av(a.nom, 28)}<span class="t"><b>${esc(a.nom)}</b><small>${esc(a.email || (a.type === 'group' ? 'groupe' : a.type === 'link' ? 'lien de partage' : ''))}</small></span><span class="muted" style="font-size:12.5px">${a.roles.includes('owner') ? 'Propriétaire' : a.roles.includes('write') ? 'Modification' : 'Lecture'}</span></div>`).join('')}<p class="muted" style="margin:0;font-size:12.5px">Ajouter une personne lui ouvre automatiquement le dossier en modification. Les demandeurs doivent aussi pouvoir écrire pour déposer leurs demandes.</p></section>` : ''}
     ${metaCard()}
     <section class="card">${hd('Postes budgétaires', d.reglages.postes.length, null, adm ? `<button class="btn sm" data-a="editPostes">${ic('edit', 14)}</button>` : '')}${d.reglages.postes.map(p => `<div class="kv"><span>${esc(p.nom)}</span><b class="muted" style="font-weight:400">${esc(p.desc || '')}</b></div>`).join('')}</section>
@@ -1330,6 +1341,31 @@ function logoForm(l) {
   }, l ? 'Logo enregistré' : 'Logo ajouté à la charte') });
 }
 
+/* ---------- Notifications par e-mail (envoyées depuis la messagerie de la personne connectée) ---------- */
+const mailOn = () => D().reglages.notifMail !== false;
+const emailsOf = ids => [...new Set(ids.map(person).filter(p => p && p.email && p.email.toLowerCase() !== S.user.email).map(p => p.email))];
+function mailHtml(p, intro, extra) {
+  const mq = marque(p.marque), url = appUrl() + '#/publication/' + p.id;
+  const txt = Object.entries(p.textes || {}).find(([, t]) => (t || '').trim());
+  return `<div style="font-family:Arial,Helvetica,sans-serif;max-width:600px;color:#101828"><div style="background:#1C1C68;color:#fff;padding:14px 18px;border-radius:10px 10px 0 0"><b style="font-size:16px">Communication ASSDCA</b></div><div style="border:1px solid #E4E7EC;border-top:0;padding:18px;border-radius:0 0 10px 10px">
+  <p style="margin:0 0 12px;font-size:14px">${intro}</p>
+  <p style="margin:0 0 4px;font-size:17px;font-weight:bold;color:#1C1C68">${esc(p.titre)}</p>
+  <p style="margin:0 0 12px;font-size:13px;color:#475467">${esc(mq.nom)} · ${(p.canaux || []).map(k => CANAUX[k][0]).join(', ')}${p.date ? ' · le ' + fmtD(p.date) + (p.heure ? ' à ' + p.heure : '') : ''}</p>
+  ${extra ? `<p style="margin:0 0 12px;font-size:14px;background:#FEF3DC;padding:10px 12px;border-radius:8px">${extra}</p>` : ''}
+  ${txt ? `<p style="margin:0 0 14px;font-size:14px;line-height:1.5;border-left:3px solid #1C1C68;padding-left:10px;color:#344054">${esc(txt[1].slice(0, 400)).replace(/\n/g, '<br>')}${txt[1].length > 400 ? '…' : ''}</p>` : ''}
+  <p style="margin:0"><a href="${url}" style="display:inline-block;background:#1C1C68;color:#fff;text-decoration:none;padding:11px 18px;border-radius:8px;font-weight:bold;font-size:14px">Ouvrir la publication</a></p></div></div>`;
+}
+async function notify(ids, subject, p, intro, extra) {
+  if (!mailOn() || !p) return;
+  const to = emailsOf(ids);
+  if (!to.length) return;
+  try { await store.sendMail(to, subject, mailHtml(p, intro, extra)); toast(`E-mail envoyé à ${to.length > 1 ? to.length + ' personnes' : (D().personnes.find(x => x.email === to[0]) || {}).nom || to[0]}`); }
+  catch (e) { toast('C\'est enregistré, mais l\'e-mail n\'a pas pu partir' + (e && e.code === 'mailconsent' ? ' : autorisez l\'envoi d\'e-mails quand la fenêtre Microsoft s\'ouvre (vérifiez que les fenêtres surgissantes ne sont pas bloquées).' : '.'), true); }
+}
+const comTeam = () => D().personnes.filter(x => x.role === 'com' || x.role === 'admin').map(x => x.id);
+const toApprove = p => { const ap = approvers(marque(p.marque)); return (ap.length ? ap : comTeam()).filter(id => !approvedBy(p).includes(id)); };
+const authors = p => [p.redacteur, (D().personnes.find(x => x.nom === p.creePar) || {}).id].filter(Boolean);
+
 /* ---------- Impression sur papier à en-tête ---------- */
 function printDoc(title, body) {
   const w = window.open('', '_blank');
@@ -1399,19 +1435,19 @@ const A = {
       onSubmit: v => act(() => mutate(d => { Object.assign(d.medias.find(x => x.id === m.id), { titre: v.titre, marque: v.marque, type: v.type, tags: v.tags.split(',').map(t => t.trim()).filter(Boolean), droits: v.droits }); }, `a modifié le média « ${v.titre} »`), 'Média enregistré') });
   },
   /* Publication */
-  submitPub: el => { const p = pubById(PID(el)); if (!(p.canaux || []).some(k => ((p.textes || {})[k] || '').trim())) { toast('Rédigez au moins un texte avant de soumettre.', true); return; } editPub(p.id, x => { x.statut = 'valid'; x.soumisLe = today(); x.approbations = []; }, `a soumis « ${p.titre} » à validation`, 'Soumise à ' + approverNames(marque(p.marque))); },
+  submitPub: el => { const p = pubById(PID(el)); if (!(p.canaux || []).some(k => ((p.textes || {})[k] || '').trim())) { toast('Rédigez au moins un texte avant de soumettre.', true); return; } editPub(p.id, x => { x.statut = 'valid'; x.soumisLe = today(); x.approbations = []; }, `a soumis « ${p.titre} » à validation`, 'Soumise à ' + approverNames(marque(p.marque))).then(() => { const q = pubById(p.id); if (q && q.statut === 'valid') setTimeout(() => notify(toApprove(q), 'À approuver : ' + q.titre, q, `${esc(S.user.nom)} vous demande d'approuver cette publication.`), 1500); }); },
   validPub: el => { const p = pubById(PID(el)); const m = me(); const mq = marque(p.marque);
     const appro = { par: m ? m.id : 'demo', nom: S.user.nom, le: today() };
     const after = { ...p, approbations: (p.approbations || []).concat([appro]) };
     if (!approvalDone(after)) { const rest = pendingApprovers(after); editPub(p.id, x => { (x.approbations = x.approbations || []).push(appro); }, `a approuvé « ${p.titre} »`, `Approbation enregistrée. En attente de ${rest.map(pname).join(', ')}`); return; }
     const chk = fbCheck(p);
-    const valid = extra => editPub(p.id, x => { (x.approbations = x.approbations || []).push(appro); x.statut = 'prog'; x.validePar = S.user.nom; x.valideLe = today(); if (extra) x.fb = extra; }, `a approuvé « ${p.titre} »${extra ? ', programmée sur Facebook' : ''}`, extra ? `Approuvée et programmée sur Facebook le ${fmtD(p.date)} à ${p.heure || '10:00'}` : 'Approuvée : publication programmée');
+    const valid = extra => editPub(p.id, x => { (x.approbations = x.approbations || []).push(appro); x.statut = 'prog'; x.validePar = S.user.nom; x.valideLe = today(); if (extra) x.fb = extra; }, `a approuvé « ${p.titre} »${extra ? ', programmée sur Facebook' : ''}`, extra ? `Approuvée et programmée sur Facebook le ${fmtD(p.date)} à ${p.heure || '10:00'}` : 'Approuvée : publication programmée').then(() => { const q = pubById(p.id); if (q && q.statut === 'prog') setTimeout(() => notify(authors(q), 'Approuvée : ' + q.titre, q, `${esc(S.user.nom)} a approuvé votre publication. Elle est programmée${extra ? ' sur Facebook' : ''}.`), 1500); });
     if (chk !== 'ok') { valid().then(() => { if (chk) setTimeout(() => toast(chk, true), 2700); }); return; }
     if (!Meta.tok()) { if (confirm('Pour programmer aussi la publication sur Facebook, connectez-vous à Facebook. Se connecter maintenant ?\n(Annuler : approbation sans Facebook)')) { Meta.login(); return; } valid(); return; }
     if (!confirm(`Programmer aussi sur Facebook le ${fmtD(p.date)} à ${p.heure || '10:00'} ?${(p.medias || []).length ? '' : ' (sans image)'}\n(Annuler : approbation sans Facebook)`)) { valid(); return; }
     toast('Envoi à Facebook…');
     fbSchedule(p).then(valid, e => { if (e && e.code === 'metalogin') render(); toast((e && e.msg) || 'Programmation Facebook impossible.', true); }); },
-  refusePub: el => { const p = pubById(PID(el)); openForm({ title: 'Renvoyer pour correction', submit: 'Renvoyer', fields: [{ n: 't', l: 'Ce qu\'il faut revoir', t: 'textarea', rows: 4, req: 1, full: 1 }], onSubmit: v => editPub(p.id, x => { x.statut = 'revoir'; x.approbations = []; (x.comments = x.comments || []).push({ par: S.user.nom, q: new Date().toISOString(), t: 'À revoir : ' + v.t }); }, `a renvoyé « ${p.titre} » pour correction`, 'Renvoyée à la rédaction') }); },
+  refusePub: el => { const p = pubById(PID(el)); openForm({ title: 'Renvoyer pour correction', submit: 'Renvoyer', fields: [{ n: 't', l: 'Ce qu\'il faut revoir', t: 'textarea', rows: 4, req: 1, full: 1 }], onSubmit: v => editPub(p.id, x => { x.statut = 'revoir'; x.approbations = []; (x.comments = x.comments || []).push({ par: S.user.nom, q: new Date().toISOString(), t: 'À revoir : ' + v.t }); }, `a renvoyé « ${p.titre} » pour correction`, 'Renvoyée à la rédaction').then(() => setTimeout(() => notify(authors(pubById(p.id)), 'À revoir : ' + p.titre, pubById(p.id), `${esc(S.user.nom)} demande des corrections avant d'approuver cette publication.`, '<b>À revoir :</b> ' + esc(v.t)), 1500)) }); },
   donePub: el => { const p = pubById(PID(el)); editPub(p.id, x => { x.statut = 'pub'; if (!x.date) x.date = today(); }, `a marqué « ${p.titre} » comme publiée`, 'Publiée : pensez à saisir les résultats dans quelques jours'); },
   backPub: el => { const p = pubById(PID(el)); if (p.fb && p.fb.id && p.statut === 'prog' && !confirm('Cette publication est programmée sur Facebook. Elle va être retirée de Facebook si vous êtes connecté ; sinon supprimez-la dans Meta Business Suite. Continuer ?')) return; fbUnschedule(p).then(ok => editPub(p.id, x => { const was = x.statut; x.statut = 'redac'; x.approbations = []; if (was !== 'pub') delete x.fb; }, `a repassé « ${p.titre} » en rédaction`, p.fb && p.fb.id && !ok ? 'Repassée en rédaction : pensez à supprimer le post programmé dans Meta Business Suite' : 'Repassée en rédaction')); },
   resPub: el => { const p = pubById(PID(el)); const auto = Object.entries(p.stats || {}).map(([k, v]) => `${CANAUX[k][0]} : ${(+v.portee || 0).toLocaleString('fr-FR')} personnes, ${(+v.interactions || 0).toLocaleString('fr-FR')} interactions (récupéré le ${fmtD(v.maj)})`).join('<br>'); openForm({ title: 'Résultats de la publication', fields: [...(auto ? [{ n: 'a', t: 'info', html: `<p style="margin:0;font-size:13px"><b>Récupéré automatiquement</b><br>${auto}</p>` }] : []), { n: 'portee', l: auto ? 'Personnes touchées sur les autres canaux (TikTok, site…)' : 'Personnes touchées (couverture)', t: 'number' }, { n: 'interactions', l: 'Interactions (réactions, commentaires, partages, clics)', t: 'number' }, { n: 'x', t: 'info', html: '<p class="muted" style="margin:0;font-size:13px">Pour les canaux non reliés : chiffres à relever dans TikTok, LinkedIn ou sur le site, quelques jours après la publication.</p>' }], values: p.manuel || {}, onSubmit: v => editPub(p.id, x => { x.manuel = { portee: v.portee, interactions: v.interactions }; recalcPub(x); }, `a saisi les résultats de « ${p.titre} »`, 'Résultats enregistrés') }); },
@@ -1543,6 +1579,7 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const el = e.target, id = S.route.id;
   if (el.classList.contains('fsel') && el.dataset.f) { S.filt[el.dataset.f] = el.value; render(); return; }
+  if (el.dataset.notif) { act(() => mutate(d => { d.reglages.notifMail = el.checked; }, el.checked ? 'a activé les notifications par e-mail' : 'a désactivé les notifications par e-mail'), el.checked ? 'Notifications activées' : 'Notifications désactivées'); return; }
   if (el.dataset.pf) { const v = el.value.trim(); if (v) editPub(id, x => { x.titre = v; }); return; }
   if (el.dataset.pt) { editPub(id, x => { x.textes = x.textes || {}; x.textes[el.dataset.pt] = el.value; }); return; }
   if (el.dataset.chk) { editPub(id, x => { x.checklist = x.checklist || {}; x.checklist[el.dataset.chk] = el.checked; }); return; }
