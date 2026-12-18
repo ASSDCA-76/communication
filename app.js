@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 5;
+const APP_VERSION = 6;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -635,7 +635,7 @@ function vPublication() {
   return shell(`
   <div class="pgrid3">
     <section class="card">
-      <div class="chips">${mchip(p.marque)}${pst(p.statut)}${late(p) ? '<span class="late" style="font-size:12.5px">Date dépassée</span>' : ''}</div>
+      <div class="chips">${mchip(p.marque)}${pst(p.statut)}${p.importe ? '<span class="pill" style="color:#475467;background:#F2F4F7">Importée de Meta</span>' : ''}${late(p) ? '<span class="late" style="font-size:12.5px">Date dépassée</span>' : ''}</div>
       <textarea class="titlein" rows="2" data-pf="titre" aria-label="Titre" ${ro ? 'disabled' : ''}>${esc(p.titre)}</textarea>
       <div class="chips">${actions}</div>
       <div class="ctabs">${(p.canaux || []).map(k => `<button class="ctab${k === tab ? ' on' : ''}" data-a="ptab" data-v="${k}">${cchip(k, 18)}${CANAUX[k][0]}</button>`).join('')}${ro ? '' : `<button class="ctab add" data-a="pubCanaux" data-id="${p.id}">+ Canal</button>`}</div>
@@ -983,38 +983,82 @@ function matchPosts(pubs, posts, canal) {
   });
   return out;
 }
-async function metaSync(quiet) {
+async function metaPage() {
   const cfg = D().reglages.meta || {};
   if (!cfg.pageId) throw { msg: 'Choisissez d\'abord la Page Facebook dans Paramètres.' };
   const page = (await Meta.pages()).find(x => x.id === cfg.pageId);
   if (!page) throw { msg: 'Votre compte Facebook n\'a pas accès à la Page « ' + (cfg.pageName || '') + ' ».' };
-  const since = Math.floor((Date.now() - 400 * 864e5) / 1000);
-  const pubs = D().publications.filter(p => p.statut === 'pub');
-  const res = [];
+  return page;
+}
+async function fetchPosts(page, days, quiet) {
+  const since = Math.floor((Date.now() - days * 864e5) / 1000);
   if (!quiet) toast('Lecture des publications Facebook…');
-  const fb = (await Meta.list(`${page.id}/published_posts?fields=id,message,created_time,permalink_url,shares,reactions.summary(total_count).limit(0),comments.summary(total_count).limit(0)&since=${since}&limit=100`, 200, page.access_token))
-    .map(x => ({ id: x.id, date: x.created_time, text: x.message || '', permalink: x.permalink_url, inter: ((x.reactions && x.reactions.summary.total_count) || 0) + ((x.comments && x.comments.summary.total_count) || 0) + ((x.shares && x.shares.count) || 0) }));
-  for (const [p, po] of matchPosts(pubs.filter(p => (p.canaux || []).includes('facebook')), fb, 'facebook')) {
-    const reach = await Meta.insight(po.id, ['post_impressions_unique', 'post_total_media_view_unique'], page.access_token);
-    res.push([p.id, 'facebook', { portee: reach, interactions: po.inter, lien: po.permalink, maj: today() }]);
-  }
-  const ig = page.instagram_business_account;
-  if (ig) {
+  const fb = (await Meta.list(`${page.id}/published_posts?fields=id,message,created_time,permalink_url,shares,reactions.summary(total_count).limit(0),comments.summary(total_count).limit(0)&since=${since}&limit=100`, 500, page.access_token))
+    .map(x => ({ id: x.id, canal: 'facebook', date: x.created_time, text: x.message || '', permalink: x.permalink_url, inter: ((x.reactions && x.reactions.summary.total_count) || 0) + ((x.comments && x.comments.summary.total_count) || 0) + ((x.shares && x.shares.count) || 0) }));
+  let ig = [];
+  if (page.instagram_business_account) {
     if (!quiet) toast('Lecture des publications Instagram…');
-    const im = (await Meta.list(`${ig.id}/media?fields=id,caption,timestamp,permalink,like_count,comments_count&limit=100`, 300, page.access_token))
+    ig = (await Meta.list(`${page.instagram_business_account.id}/media?fields=id,caption,timestamp,permalink,like_count,comments_count&limit=100`, 500, page.access_token))
       .filter(x => new Date(x.timestamp) / 1000 > since)
-      .map(x => ({ id: x.id, date: x.timestamp, text: x.caption || '', permalink: x.permalink, inter: (x.like_count || 0) + (x.comments_count || 0) }));
-    for (const [p, po] of matchPosts(pubs.filter(p => (p.canaux || []).includes('instagram')), im, 'instagram')) {
-      const reach = await Meta.insight(po.id, ['reach', 'views'], page.access_token);
-      const tot = await Meta.insight(po.id, ['total_interactions'], page.access_token);
-      res.push([p.id, 'instagram', { portee: reach, interactions: tot != null ? tot : po.inter, lien: po.permalink, maj: today() }]);
-    }
+      .map(x => ({ id: x.id, canal: 'instagram', date: x.timestamp, text: x.caption || '', permalink: x.permalink, inter: (x.like_count || 0) + (x.comments_count || 0) }));
   }
+  return { fb, ig };
+}
+async function postStats(po, token) {
+  if (po.canal === 'facebook') return { portee: await Meta.insight(po.id, ['post_impressions_unique', 'post_total_media_view_unique'], token), interactions: po.inter, lien: po.permalink, maj: today() };
+  const reach = await Meta.insight(po.id, ['reach', 'views'], token);
+  const tot = await Meta.insight(po.id, ['total_interactions'], token);
+  return { portee: reach, interactions: tot != null ? tot : po.inter, lien: po.permalink, maj: today() };
+}
+async function inBatches(items, fn, label) {
+  const out = [];
+  for (let i = 0; i < items.length; i += 5) {
+    if (label && items.length > 10) toast(`${label} ${Math.min(i + 5, items.length)} / ${items.length}…`);
+    out.push(...await Promise.all(items.slice(i, i + 5).map(fn)));
+  }
+  return out;
+}
+const applyStats = (p, canal, s) => { p.stats = p.stats || {}; p.stats[canal] = { portee: s.portee == null ? ((p.stats[canal] || {}).portee || 0) : s.portee, interactions: s.interactions, maj: s.maj }; p.liens = p.liens || {}; p.liens[canal] = s.lien; if (p.manuel && p.manuel.migre) delete p.manuel; recalcPub(p); };
+async function metaSync(quiet) {
+  const page = await metaPage();
+  const { fb, ig } = await fetchPosts(page, 400, quiet);
+  const pubs = D().publications.filter(p => p.statut === 'pub');
+  const pairs = matchPosts(pubs.filter(p => (p.canaux || []).includes('facebook')), fb, 'facebook').concat(matchPosts(pubs.filter(p => (p.canaux || []).includes('instagram')), ig, 'instagram'));
+  const res = await inBatches(pairs, async ([p, po]) => [p.id, po.canal, await postStats(po, page.access_token)], 'Statistiques');
   await mutate(d => {
-    res.forEach(([id, canal, s]) => { const p = d.publications.find(x => x.id === id); if (!p) return; p.stats = p.stats || {}; p.stats[canal] = { portee: s.portee == null ? ((p.stats[canal] || {}).portee || 0) : s.portee, interactions: s.interactions, maj: s.maj }; p.liens = p.liens || {}; p.liens[canal] = s.lien; if (p.manuel && p.manuel.migre) delete p.manuel; recalcPub(p); });
+    res.forEach(([id, canal, s]) => { const p = d.publications.find(x => x.id === id); if (p) applyStats(p, canal, s); });
     d.reglages.meta = Object.assign({}, d.reglages.meta, { derniere: new Date().toISOString(), par: S.user.nom });
   }, `a récupéré les statistiques Facebook et Instagram (${res.length} publication${res.length > 1 ? 's' : ''})`);
   return res.length;
+}
+// Import de l'historique : chaque post absent de l'application devient une publication « Publiée »
+async function metaImport() {
+  const page = await metaPage();
+  const { fb, ig } = await fetchPosts(page, 366);
+  const pubs = D().publications;
+  const known = new Set();
+  pubs.forEach(p => Object.values(p.liens || {}).forEach(l => known.add(l)));
+  matchPosts(pubs.filter(p => (p.canaux || []).includes('facebook')), fb, 'facebook').forEach(([, po]) => known.add(po.permalink));
+  matchPosts(pubs.filter(p => (p.canaux || []).includes('instagram')), ig, 'instagram').forEach(([, po]) => known.add(po.permalink));
+  const nf = fb.filter(x => !known.has(x.permalink)), ni = ig.filter(x => !known.has(x.permalink));
+  if (!nf.length && !ni.length) return { n: 0 };
+  const stats = new Map();
+  (await inBatches(nf.concat(ni), async po => [po.id, await postStats(po, page.access_token)], 'Import')).forEach(([id, s]) => stats.set(id, s));
+  // Un même message publié le même jour sur Facebook et Instagram = une seule publication
+  const groups = nf.map(f => [f]); const usedIg = new Set();
+  groups.forEach(g => { const f = g[0]; const m = ni.filter(x => !usedIg.has(x.id) && localDay(x.date) === localDay(f.date)).map(x => [x, sim(f.text, x.text)]).sort((a, b) => b[1] - a[1])[0]; if (m && m[1] >= 0.4) { usedIg.add(m[0].id); g.push(m[0]); } });
+  ni.filter(x => !usedIg.has(x.id)).forEach(x => groups.push([x]));
+  const titre = t => { const l = String(t || '').split('\n').map(x => x.trim()).find(Boolean) || ''; return l ? (l.length > 70 ? l.slice(0, 67).replace(/\s+\S*$/, '') + '…' : l) : ''; };
+  await mutate(d => {
+    groups.forEach(g => {
+      const dt = new Date(g[0].date);
+      const p = { id: uid(), titre: titre(g[0].text) || `Publication ${g.map(x => CANAUX[x.canal][0]).join(' et ')} du ${fmtD(localDay(g[0].date))}`, marque: 'assdca', statut: 'pub', canaux: g.map(x => x.canal), date: isoDay(dt), heure: `${pad(dt.getHours())}:${pad(dt.getMinutes())}`, redacteur: '', campagne: '', demande: '', textes: Object.fromEntries(g.map(x => [x.canal, x.text])), medias: [], checklist: {}, comments: [], importe: true, creeLe: today(), creePar: S.user.nom };
+      g.forEach(x => applyStats(p, x.canal, stats.get(x.id)));
+      d.publications.push(p);
+    });
+    d.reglages.meta = Object.assign({}, d.reglages.meta, { importe: new Date().toISOString() });
+  }, `a importé ${groups.length} publication${groups.length > 1 ? 's' : ''} depuis Facebook et Instagram`);
+  return { n: groups.length };
 }
 async function choosePage() {
   const pages = await Meta.pages();
@@ -1033,14 +1077,15 @@ const metaActions = {
   metaLogin: () => Meta.login(),
   metaLogout: () => { Meta.logout(); render(); toast('Facebook déconnecté de cet appareil'); },
   metaPage: () => act(async () => { try { await choosePage(); } catch (e) { throw metaErr(e); } }, 'Page Facebook enregistrée'),
+  metaImport: () => { if (!Meta.tok()) { Meta.login(); return; } if (!confirm('Importer les publications Facebook et Instagram des 12 derniers mois ? Celles déjà présentes dans l\'application ne seront pas dupliquées.')) return; act(async () => { try { S.metaRes = (await metaImport()).n; } catch (e) { throw metaErr(e); } }).then(() => { if (S.metaRes != null) toast(S.metaRes ? `${S.metaRes} publication${S.metaRes > 1 ? 's importées' : ' importée'} (marque ASSDCA par défaut, à corriger si besoin)` : 'Rien à importer : tout est déjà dans l\'application.'); S.metaRes = null; }); },
   metaSync: () => { if (!Meta.tok()) { Meta.login(); return; } act(async () => { try { const n = await metaSync(); S.metaRes = n; } catch (e) { throw metaErr(e); } }, '').then(() => { if (S.metaRes != null) toast(S.metaRes ? `Statistiques mises à jour pour ${S.metaRes} publication${S.metaRes > 1 ? 's' : ''}` : 'Aucune publication parue n\'a été retrouvée sur Facebook ou Instagram : ajoutez le lien du post dans la fiche.'); S.metaRes = null; }); }
 };
 function metaCard() {
   if (!Meta.on()) return '';
   const m = D().reglages.meta || {}, t = Meta.tok();
   return `<section class="card">${hd('Facebook et Instagram')}
-    ${[['Compte Facebook', t ? '<span style="color:#067647">connecté sur cet appareil</span>' : 'non connecté'], ['Page', m.pageName ? esc(m.pageName) : '—'], ['Instagram', m.igUser ? '@' + esc(m.igUser) : (m.pageId ? 'aucun compte professionnel relié à la Page' : '—')], ['Dernière récupération', m.derniere ? new Date(m.derniere).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) + (m.par ? ' par ' + esc(m.par) : '') : '—']].map(([a, b]) => `<div class="kv"><span>${a}</span><b>${b}</b></div>`).join('')}
-    <div class="chips">${t ? `${isAdmin() ? `<button class="btn sm" data-a="metaPage">${m.pageId ? 'Changer de Page' : 'Choisir la Page'}</button>` : ''}${m.pageId ? `<button class="btn sm p" data-a="metaSync">${ic('refresh', 14)}Récupérer les statistiques</button>` : ''}<button class="btn sm" data-a="metaLogout">Déconnecter</button>` : `<button class="btn sm p" data-a="metaLogin">Connecter Facebook</button>`}</div>
+    ${[['Compte Facebook', t ? '<span style="color:#067647">connecté sur cet appareil</span>' : 'non connecté'], ['Page', m.pageName ? esc(m.pageName) : '—'], ['Instagram', m.igUser ? '@' + esc(m.igUser) : (m.pageId ? 'aucun compte professionnel relié à la Page' : '—')], ['Historique importé', m.importe ? 'le ' + new Date(m.importe).toLocaleDateString('fr-FR') : 'non'], ['Dernière récupération', m.derniere ? new Date(m.derniere).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) + (m.par ? ' par ' + esc(m.par) : '') : '—']].map(([a, b]) => `<div class="kv"><span>${a}</span><b>${b}</b></div>`).join('')}
+    <div class="chips">${t ? `${isAdmin() ? `<button class="btn sm" data-a="metaPage">${m.pageId ? 'Changer de Page' : 'Choisir la Page'}</button>` : ''}${m.pageId ? `<button class="btn sm p" data-a="metaSync">${ic('refresh', 14)}Récupérer les statistiques</button>${isCom() ? `<button class="btn sm" data-a="metaImport">${ic('download', 14)}Importer l'historique</button>` : ''}` : ''}<button class="btn sm" data-a="metaLogout">Déconnecter</button>` : `<button class="btn sm p" data-a="metaLogin">Connecter Facebook</button>`}</div>
     <p class="muted" style="margin:0;font-size:12.5px">Connectez-vous avec un compte Facebook qui gère la Page de l'ASSDCA. Les publications parues sont retrouvées par leur date et leur texte, ou par le lien du post saisi dans la fiche. TikTok reste à saisir à la main.</p></section>`;
 }
 
