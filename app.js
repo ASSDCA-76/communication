@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 4;
+const APP_VERSION = 5;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -896,7 +896,7 @@ function vParametres() {
 
 /* ---------- Facebook et Instagram (Meta Graph API) ---------- */
 const META_V = 'v23.0';
-const META_SCOPES = 'pages_show_list,pages_read_engagement,read_insights,instagram_basic,instagram_manage_insights';
+const META_SCOPES = 'pages_show_list,pages_read_engagement,read_insights,instagram_basic,instagram_manage_insights,business_management';
 const META_KEY = 'assdca_com_meta';
 const appUrl = () => location.origin + location.pathname.replace(/index\.html$/, '');
 const Meta = {
@@ -906,7 +906,7 @@ const Meta = {
     sessionStorage.setItem('assdca_com_meta_back', location.hash || '#/parametres');
     const st = 'meta' + uid();
     sessionStorage.setItem('assdca_com_meta_state', st);
-    location.href = `https://www.facebook.com/${META_V}/dialog/oauth?client_id=${encodeURIComponent(CFG.metaAppId)}&redirect_uri=${encodeURIComponent(appUrl())}&response_type=token&scope=${META_SCOPES}&state=${st}`;
+    location.href = `https://www.facebook.com/${META_V}/dialog/oauth?client_id=${encodeURIComponent(CFG.metaAppId)}&redirect_uri=${encodeURIComponent(appUrl())}&response_type=token&auth_type=rerequest&scope=${META_SCOPES}&state=${st}`;
   },
   // Retour de Facebook : le jeton arrive dans l'adresse, on le range et on remet la page demandée
   catchRedirect() {
@@ -932,8 +932,17 @@ const Meta = {
     return j;
   },
   async pages() {
-    const r = await this.g('me/accounts?fields=id,name,access_token,instagram_business_account{id,username}&limit=100');
-    return r.data || [];
+    const F = 'id,name,access_token,instagram_business_account{id,username}';
+    const r = await this.g(`me/accounts?fields=${F}&limit=100`);
+    let out = r.data || [];
+    if (!out.length) {
+      // Page rangée dans un portefeuille business : on la cherche par ce biais
+      try { const b = await this.g(`me/businesses?fields=owned_pages.limit(100){${F}},client_pages.limit(100){${F}}&limit=50`); (b.data || []).forEach(x => ['owned_pages', 'client_pages'].forEach(k => ((x[k] || {}).data || []).forEach(p => { if (p.access_token && !out.some(o => o.id === p.id)) out.push(p); }))); } catch (e) { if (e.code === 'metalogin') throw e; }
+    }
+    return out;
+  },
+  async missing() {
+    try { const r = await this.g('me/permissions'); const ok = new Set((r.data || []).filter(x => x.status === 'granted').map(x => x.permission)); return ['pages_show_list', 'pages_read_engagement', 'read_insights'].filter(x => !ok.has(x)); } catch (e) { return []; }
   },
   async list(path, max = 200, token) {
     let out = [], next = path;
@@ -1009,7 +1018,12 @@ async function metaSync(quiet) {
 }
 async function choosePage() {
   const pages = await Meta.pages();
-  if (!pages.length) throw { msg: 'Ce compte Facebook ne gère aucune Page. Connectez-vous avec un compte qui a le contrôle total de la Page de l\'ASSDCA.' };
+  if (!pages.length) {
+    const miss = await Meta.missing();
+    Meta.logout();
+    if (miss.length) throw { msg: 'Facebook n\'a pas accordé l\'accès aux Pages (autorisation refusée lors de la connexion). Cliquez à nouveau sur « Connecter Facebook » et acceptez toutes les autorisations demandées.' };
+    throw { msg: 'Aucune Page n\'a été partagée avec l\'application. Cliquez à nouveau sur « Connecter Facebook », puis « Modifier l\'accès » et cochez la Page de l\'ASSDCA et son compte Instagram.' };
+  }
   const save = pg => mutate(d => { d.reglages.meta = Object.assign({}, d.reglages.meta, { pageId: pg.id, pageName: pg.name, igId: pg.instagram_business_account ? pg.instagram_business_account.id : '', igUser: pg.instagram_business_account ? pg.instagram_business_account.username : '' }); }, `a relié la Page Facebook « ${pg.name} »`);
   if (pages.length === 1) return save(pages[0]);
   return new Promise(res => openForm({ title: 'Quelle Page Facebook ?', submit: 'Choisir', fields: [{ n: 'p', l: 'Page', t: 'select', o: pages.map(x => [x.id, x.name + (x.instagram_business_account ? ' · Instagram @' + x.instagram_business_account.username : '')]), full: 1 }], values: { p: (pages.find(x => /assdca|solidaire/i.test(x.name)) || pages[0]).id }, onSubmit: async v => { await save(pages.find(x => x.id === v.p)); res(); } }));
