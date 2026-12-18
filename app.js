@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 14;
+const APP_VERSION = 15;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -336,8 +336,8 @@ const marque = id => D().reglages.marques.find(m => m.id === id) || { id, nom: i
 const person = id => D().personnes.find(p => p.id === id);
 const pname = id => { const p = person(id); return p ? p.nom : ''; };
 const me = () => D().personnes.find(p => (p.email || '').toLowerCase() === S.user.email) || null;
-const isCom = () => { const m = me(); return DEMO || !D().personnes.length || !!(m && (m.role === 'com' || m.role === 'admin')); };
-const isAdmin = () => { const m = me(); return DEMO || !D().personnes.length || (m && m.role === 'admin'); };
+const isCom = () => { const m = me(); return DEMO || !!(m && (m.role === 'com' || m.role === 'admin')); };
+const isAdmin = () => { const m = me(); return DEMO || !!(m && m.role === 'admin'); };
 // Approbation : chaque marque a sa liste d'approbateurs et sa règle (un seul suffit, ou tous)
 const approvers = mq => (mq.approbateurs || []).filter(id => person(id));
 const approvedBy = p => (p.approbations || []).map(a => a.par);
@@ -355,7 +355,7 @@ function blank() {
   return {
     version: 1,
     reglages: { marques: DEF_MARQUES.map(([id, nom, couleur, fond, ton]) => ({ id, nom, couleur, fond, ton, approbateurs: [], regle: 'un' })), postes: DEF_POSTES.map(([id, nom, desc]) => ({ id, nom, desc })), budgets: {}, charte: defCharte() },
-    personnes: [], publications: [], demandes: [], medias: [], campagnes: [], contacts: [], communiques: [], retombees: [], newsletters: [], depenses: [], historique: []
+    personnes: [], demandesAcces: [], publications: [], demandes: [], medias: [], campagnes: [], contacts: [], communiques: [], retombees: [], newsletters: [], depenses: [], historique: []
   };
 }
 function normalize(d) {
@@ -379,7 +379,14 @@ async function loadData() {
   const r = await store.getData();
   S.data = normalize(r.data); S.etag = r.etag;
   if (!r.data) { S.etag = await store.saveData(S.data, null); }
-  if (!DEMO && !S.data.personnes.length) await mutate(d => { d.personnes.push({ id: uid(), nom: S.user.nom, email: S.user.email, role: 'admin' }); }, 'a initialisé l\'application');
+  // Seules les personnes approuvées entrent ; les administrateurs de config.js le sont toujours
+  const boot = (CFG.admins || []).map(x => x.toLowerCase()).includes(S.user.email);
+  if (!DEMO && boot && (!me() || me().role !== 'admin')) await mutate(d => { const x = d.personnes.find(p => (p.email || '').toLowerCase() === S.user.email); if (x) x.role = 'admin'; else d.personnes.push({ id: uid(), nom: S.user.nom, email: S.user.email, role: 'admin' }); d.demandesAcces = (d.demandesAcces || []).filter(r => r.email !== S.user.email); }, 'administrateur de secours');
+  if (!DEMO && !me()) {
+    let ok = true;
+    if (!(S.data.demandesAcces || []).some(r => r.email === S.user.email)) { try { await mutate(d => { d.demandesAcces = d.demandesAcces || []; d.demandesAcces.push({ email: S.user.email, nom: S.user.nom, le: new Date().toISOString() }); }); } catch (e) { ok = false; } }
+    S.data = blank(); S.pending = true; pendingScreen(ok); return;
+  }
   S.loaded = true;
 }
 async function mutate(fn, action) {
@@ -454,7 +461,7 @@ function shell(content, crumb) {
     <nav>${GROUPS.map(([g, ks]) => { const its = items.filter(x => ks.includes(x[0])); return its.length ? `<span class="sg">${g}</span>${its.map(x => item(x, 19)).join('')}` : ''; }).join('')}</nav>
     <div class="sfoot">
       <a href="#/charte" class="${sec === 'charte' ? 'on' : ''}" title="Charte et modèles">${ic('palette', 19)}<span>Charte</span></a>
-      ${isAdmin() ? `<a href="#/parametres" class="${sec === 'parametres' ? 'on' : ''}" title="Paramètres">${ic('settings', 19)}<span>Paramètres</span></a>` : ''}
+      ${isAdmin() ? `<a href="#/parametres" class="${sec === 'parametres' ? 'on' : ''}" title="Paramètres">${ic('settings', 19)}<span>Paramètres</span>${(D().demandesAcces || []).length ? `<span class="badge">${D().demandesAcces.length}</span>` : ''}</a>` : ''}
       <button class="sme" data-a="logout" title="${esc(S.user.nom)} · ${DEMO ? 'effacer la démonstration' : 'se déconnecter'}">${av(S.user.nom, 30)}<span>${esc(S.user.nom)}</span></button>
     </div>
   </aside>
@@ -961,6 +968,7 @@ function vParametres() {
   return shell(`
   <div class="pagehd"><div><h1>Paramètres</h1><p>${esc(S.user.nom)} · ${esc(S.user.email)} · ${me() ? ROLES[me().role][0] : (DEMO ? 'démonstration' : '')}</p></div><button class="btn" data-a="logout">${ic('logout', 15)}${DEMO ? 'Effacer la démonstration' : 'Se déconnecter'}</button></div>
   <div class="cgrid">
+    ${adm ? `<section class="card">${hd('Demandes d\'accès', (d.demandesAcces || []).length || null, '#B42318')}${(d.demandesAcces || []).map(r => `<div class="row">${av(r.nom, 32)}<span class="t"><b>${esc(r.nom)}</b><small>${esc(r.email)} · ${new Date(r.le).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}</small></span><button class="btn sm p" data-a="approveReq" data-e="${esc(r.email)}">Approuver</button><button class="btn sm d" data-a="refuseReq" data-e="${esc(r.email)}">Refuser</button></div>`).join('') || '<p class="muted hempty">Aucune demande en attente.</p>'}<p class="muted" style="margin:0;font-size:12.5px">Toute personne qui se connecte sans avoir été approuvée arrive ici et ne voit rien de l'application.</p></section>` : ''}
     <section class="card">${hd('Personnes et rôles', d.personnes.length, null, adm ? `<button class="btn sm p" data-a="newPerson">${ic('plus', 14)}Ajouter</button>` : '')}
       ${d.personnes.slice().sort((a, b) => a.nom.localeCompare(b.nom, 'fr')).map(p => `<div class="row">${av(p.id, 32)}<span class="t"><b>${esc(p.nom)}</b><small>${esc(p.email || '')}</small></span>${pill([ROLES[p.role][0], p.role === 'demandeur' ? '#475467' : '#1C1C68', p.role === 'demandeur' ? '#F2F4F7' : '#E8E8F3'])}${adm ? `<button class="btn sm" data-a="editPerson" data-id="${p.id}" aria-label="Modifier">${ic('edit', 14)}</button>` : ''}</div>`).join('') || '<p class="muted hempty">Personne pour l\'instant.</p>'}
       <p class="muted" style="margin:0;font-size:12.5px">${Object.values(ROLES).map(r => `<b>${r[0]}</b> : ${r[1]}`).join(' · ')}.</p></section>
@@ -1334,16 +1342,20 @@ function campagneForm(c) {
     act(async () => { await mutate(d => { if (c) Object.assign(d.campagnes.find(x => x.id === id), rec); else d.campagnes.push(Object.assign({ id, objectifs: [], kit: [] }, rec)); }, `a ${c ? 'modifié' : 'créé'} la campagne « ${v.nom} »`); go('#/campagne/' + id); }, 'Campagne enregistrée');
   } });
 }
-function personFormC(p) {
+function personFormC(p, pre) {
   openForm({ title: p ? p.nom : 'Ajouter une personne', fields: [
     { n: 'nom', l: 'Nom (ou recherche Microsoft 365)', req: 1, full: 1 }, { n: 'email', l: 'E-mail Microsoft 365', t: 'email', req: 1, full: 1 },
     { n: 'role', l: 'Rôle', t: 'select', o: Object.entries(ROLES).map(([k, v]) => [k, v[0] + ' : ' + v[1]]), full: 1 }
-  ], values: p || { role: 'com' }, after: f => { if (!p) userSearch(f, 'nom'); },
-  onDelete: p && p.email !== S.user.email ? () => act(() => mutate(d => { d.personnes = d.personnes.filter(x => x.id !== p.id); }, `a retiré ${p.nom}`), p.nom + ' retiré(e). Pensez à retirer son accès au dossier SharePoint si besoin.') : null,
+  ], values: p || pre || { role: 'com' }, after: f => { if (!p && !pre) userSearch(f, 'nom'); },
+  onDelete: p && p.email !== S.user.email ? () => act(async () => {
+    await mutate(d => { d.personnes = d.personnes.filter(x => x.id !== p.id); d.reglages.marques.forEach(m => { m.approbateurs = (m.approbateurs || []).filter(id => id !== p.id); }); }, `a retiré ${p.nom}`);
+    let left = 0; try { for (const g of (await store.listAccess()).filter(g => !g.inherited && g.email === (p.email || '').toLowerCase())) { try { await store.revoke(g.id); } catch (e) { left++; } } } catch (e) { left++; }
+    S.acc = null; toast(left ? `${p.nom} n'a plus accès à l'application. Ses droits sur le dossier SharePoint n'ont pas tous pu être retirés : seul un propriétaire du dossier le peut.` : `${p.nom} n'a plus accès à l'application ni au dossier SharePoint.`, !!left);
+  }) : null,
   onSubmit: v => act(async () => {
     const email = v.email.toLowerCase();
     if (!p && D().personnes.some(x => (x.email || '').toLowerCase() === email)) throw { msg: 'Cette personne est déjà dans la liste.' };
-    await mutate(d => { if (p) Object.assign(d.personnes.find(x => x.id === p.id), { nom: v.nom, email, role: v.role }); else d.personnes.push({ id: uid(), nom: v.nom, email, role: v.role }); }, `a ${p ? 'modifié' : 'ajouté'} ${v.nom} (${ROLES[v.role][0]})`);
+    await mutate(d => { if (p) Object.assign(d.personnes.find(x => x.id === p.id), { nom: v.nom, email, role: v.role }); else d.personnes.push({ id: uid(), nom: v.nom, email, role: v.role }); d.demandesAcces = (d.demandesAcces || []).filter(r => r.email !== email); }, `a ${p ? 'modifié' : 'approuvé'} ${v.nom} (${ROLES[v.role][0]})`);
     if (!p && !DEMO) { try { await store.grantAccess(email, 'write'); S.acc = null; toast(v.nom + ' ajouté(e) : le dossier SharePoint lui est partagé.'); } catch (e) { toast(v.nom + ' ajouté(e), mais le dossier n\'a pas pu lui être partagé : seul un propriétaire du dossier peut le faire.', true); } }
   }, p ? 'Enregistré' : (DEMO ? v.nom + ' ajouté(e)' : '')) });
 }
@@ -1529,6 +1541,8 @@ const A = {
   smet: el => { S.sel.smet = el.dataset.v; render(); },
   /* Paramètres */
   newPerson: () => personFormC(), editPerson: el => personFormC(person(PID(el))),
+  approveReq: el => { const r = (D().demandesAcces || []).find(x => x.email === el.dataset.e); personFormC(null, { nom: r.nom, email: r.email, role: 'approbateur' }); },
+  refuseReq: el => { if (confirm('Refuser la demande de ' + el.dataset.e + ' ?')) act(() => mutate(d => { d.demandesAcces = (d.demandesAcces || []).filter(x => x.email !== el.dataset.e); }, 'a refusé la demande d\'accès de ' + el.dataset.e), 'Demande refusée'); },
   refreshAcc: () => { S.acc = null; render(); },
   editPostes: () => { openForm({ title: 'Postes budgétaires', fields: [{ n: 'p', l: 'Un poste par ligne : Nom : description', t: 'textarea', rows: 9, full: 1 }], values: { p: D().reglages.postes.map(p => p.nom + ' : ' + (p.desc || '')).join('\n') }, onSubmit: v => act(() => mutate(d => { const old = d.reglages.postes; d.reglages.postes = v.p.split('\n').map(l => l.trim()).filter(Boolean).map(l => { const [nom, ...r] = l.split(':'); const n = nom.trim(); const ex = old.find(o => o.nom === n); return { id: ex ? ex.id : slug(n).toLowerCase().replace(/\s/g, '-') || uid(), nom: n, desc: r.join(':').trim() }; }); }, 'a modifié les postes budgétaires'), 'Postes enregistrés') }); },
   editComptes: () => { const cs = D().reglages.comptes || []; openForm({ title: 'Autres comptes et supports', fields: [{ n: 'c', l: 'Un compte par ligne : Canal ; Nom ; Marque', t: 'textarea', rows: 9, full: 1 }, { n: 'x', t: 'info', html: `<p class="muted" style="margin:0;font-size:13px">Canaux possibles : ${Object.values(CANAUX).map(v => v[0]).join(', ')}. Marques : ${D().reglages.marques.map(m => m.nom).join(', ')}.<br>Exemple : TikTok ; @lessolidaires ; Les Solidaires<br>Les Pages Facebook et comptes Instagram reliés à Meta s'ajoutent tout seuls.</p>` }], values: { c: cs.map(c => `${CANAUX[c.canal][0]} ; ${c.nom} ; ${marque(c.marque).nom}`).join('\n') }, onSubmit: v => {
@@ -1708,6 +1722,10 @@ function loginScreen(err) {
   </div></div>`;
   document.getElementById('login').onclick = () => store.login();
 }
+function pendingScreen(ok) {
+  document.getElementById('app').innerHTML = `<div class="login"><div class="box"><div class="a"><img src="logo.png" alt="Logo ASSDCA"><h1 style="font-size:24px">Accès en attente d'approbation</h1><p class="muted" style="font-size:15px">${ok ? `Bonjour ${esc(S.user.nom)}, votre demande d'accès à l'application communication a bien été transmise. Un administrateur doit l'approuver : vous pourrez ensuite vous connecter.` : `Bonjour ${esc(S.user.nom)}, votre compte n'a pas accès à l'application communication. Demandez l'accès au président de l'association.`}</p><button class="btn" id="lo">Se déconnecter</button></div></div></div>`;
+  document.getElementById('lo').onclick = () => store.logout();
+}
 function fatal(msg, detail) {
   document.getElementById('app').innerHTML = `<div class="login"><div class="box"><div class="a"><img src="logo.png" alt="Logo ASSDCA"><h1 style="font-size:24px">Connexion au dossier impossible</h1><p class="muted" style="font-size:15px">${esc(msg)}</p>${detail ? `<p style="font-size:12.5px;color:#475467;background:#F2F4F7;border-radius:10px;padding:10px 12px;text-align:left;word-break:break-word;margin:0">${esc(detail)}</p>` : ''}<button class="btn p" onclick="location.reload()">Réessayer</button><span class="muted" style="font-size:11px">version ${APP_VERSION}</span>${DEMO ? '' : '<button class="btn" id="lo">Se déconnecter</button>'}</div></div></div>`;
   const lo = document.getElementById('lo'); if (lo) lo.onclick = () => store.logout();
@@ -1722,6 +1740,7 @@ async function start() {
     S.user = await store.init();
     if (!S.user) { loginScreen(); return; }
     await loadData();
+    if (S.pending) return;
     if (S.route.name === 'demande' || S.route.name === 'demandes') { location.replace('#/'); S.route = parseRoute(); }
     render();
     if (S.metaMsg) toast(S.metaMsg, true);

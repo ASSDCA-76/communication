@@ -10,4 +10,7 @@ window.APP_CONFIG = {
   ,
   // Identifiant de l'application Meta (developers.facebook.com) pour les statistiques Facebook et Instagram
   metaAppId: "1712658607057967"
+  ,
+  // Administrateurs de secours : toujours administrateurs, même si la liste des personnes est modifiée
+  admins: ["morgan.jovelin@assdca.fr"]
 };
