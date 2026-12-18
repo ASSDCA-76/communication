@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 18;
+const APP_VERSION = 19;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -1227,9 +1227,30 @@ async function choosePage() {
     res();
   } }));
 }
+// Diagnostic : ce que Facebook renvoie vraiment pour le compte connecté
+async function metaDiag() {
+  const out = { perms: [], pages: [], portefeuilles: [], moi: '' };
+  try { out.moi = (await Meta.g('me?fields=name')).name || ''; } catch (e) { if (e.code === 'metalogin') throw e; }
+  try { out.perms = ((await Meta.g('me/permissions')).data || []).map(x => [x.permission, x.status]); } catch (e) { /* rien */ }
+  try { out.pages = ((await Meta.g('me/accounts?fields=id,name,tasks,instagram_business_account{username}&limit=100')).data || []).map(x => ({ nom: x.name, id: x.id, ig: x.instagram_business_account ? '@' + x.instagram_business_account.username : '', taches: x.tasks || [] })); } catch (e) { /* rien */ }
+  try { ((await Meta.g('me/businesses?fields=name,owned_pages.limit(100){id,name},client_pages.limit(100){id,name}&limit=50')).data || []).forEach(b => out.portefeuilles.push({ nom: b.name, pages: [...((b.owned_pages || {}).data || []), ...((b.client_pages || {}).data || [])].map(x => ({ nom: x.name, id: x.id, direct: out.pages.some(y => y.id === x.id) })) })); } catch (e) { out.portefeuillesErr = e.msg || 'lecture impossible'; }
+  return out;
+}
+function showDiag(d) {
+  const linked = linkedPages().map(l => l.pageId);
+  const pg = d.pages.map(x => `<tr><td><b>${esc(x.nom)}</b>${x.ig ? `<br><small class="muted">Instagram ${esc(x.ig)}</small>` : '<br><small class="muted">pas d\'Instagram professionnel relié</small>'}</td><td>${x.taches.includes('MANAGE') ? 'Contrôle total' : x.taches.length ? 'Accès partiel' : '—'}</td><td>${linked.includes(x.id) ? '<b style="color:#067647">Reliée</b>' : 'Non reliée'}</td></tr>`).join('');
+  const pf = d.portefeuilles.map(b => `<p style="margin:8px 0 4px;font-weight:700">${esc(b.nom)}</p>${b.pages.map(x => `<div class="kv"><span>${esc(x.nom)}</span><b>${x.direct ? 'partagée avec l\'application' : '<span style="color:#B42318">non partagée avec l\'application</span>'}</b></div>`).join('') || '<p class="muted" style="margin:0">Aucune Page.</p>'}`).join('');
+  const refus = d.perms.filter(x => x[1] !== 'granted').map(x => x[0]);
+  openForm({ title: 'Ce que Facebook transmet', submit: 'Fermer', fields: [{ n: 'x', t: 'info', html: `<p style="margin:0 0 8px;font-size:13.5px">Compte Facebook connecté : <b>${esc(d.moi || '?')}</b></p>
+    <p style="margin:0 0 6px;font-weight:700">Pages partagées avec l'application (${d.pages.length})</p>${pg ? `<div class="tblw"><table class="tbl"><thead><tr><th>Page</th><th>Votre accès</th><th>Dans l'application</th></tr></thead><tbody>${pg}</tbody></table></div>` : '<p class="muted" style="margin:0">Aucune.</p>'}
+    <p style="margin:12px 0 0;font-weight:700">Portefeuilles business</p>${pf || `<p class="muted" style="margin:0">${d.portefeuillesErr ? 'Lecture impossible : ' + esc(d.portefeuillesErr) : 'Aucun portefeuille visible.'}</p>`}
+    ${refus.length ? `<p style="margin:12px 0 0;color:#B42318;font-size:13px">Autorisations refusées : ${refus.map(esc).join(', ')}.</p>` : ''}
+    <p class="muted" style="margin:12px 0 0;font-size:12.5px">Une Page absente de ces listes n'est pas gérée par ce compte Facebook, ou n'a pas été cochée lors de la connexion.</p>` }], onSubmit: () => {} });
+}
 const metaErr = e => { if (e && e.code === 'metalogin') { render(); return { msg: e.msg }; } return e; };
 const metaActions = {
   metaLogin: () => Meta.login(),
+  metaDiag: () => { if (!Meta.tok()) { Meta.login(); return; } act(async () => { try { showDiag(await metaDiag()); } catch (e) { throw metaErr(e); } }); },
   metaLogout: () => { Meta.logout(); render(); toast('Facebook déconnecté de cet appareil'); },
   metaPage: () => act(async () => { try { await choosePage(); } catch (e) { throw metaErr(e); } }, 'Pages Facebook enregistrées'),
   metaImport: () => { if (!Meta.tok()) { Meta.login(); return; } openForm({ title: 'Importer l\'historique Facebook et Instagram', submit: 'Importer', fields: [{ n: 'y', l: 'Période', t: 'select', o: [['1', '12 derniers mois'], ['2', '2 dernières années'], ['3', '3 dernières années']], full: 1 }, { n: 'x', t: 'info', html: '<p class="muted" style="margin:0;font-size:13px">Les posts déjà présents dans l\'application ne seront pas dupliqués. Facebook ne fournit plus toujours le nombre de personnes touchées pour les posts de plus de deux ans : seules les interactions remontent alors.</p>' }], values: { y: '2' }, onSubmit: v => act(async () => { try { S.metaRes = (await metaImport(+v.y)).n; } catch (e) { throw metaErr(e); } }).then(() => { if (S.metaRes != null) toast(S.metaRes ? `${S.metaRes} publication${S.metaRes > 1 ? 's importées' : ' importée'}, rangées dans la marque de leur Page` : 'Rien à importer : tout est déjà dans l\'application.'); S.metaRes = null; }) }); },
@@ -1242,7 +1263,7 @@ function metaCard() {
     <div class="kv"><span>Compte Facebook</span><b>${t ? '<span style="color:#067647">connecté sur cet appareil</span>' : 'non connecté'}</b></div>
     ${lp.map(l => `<div class="row">${cchip('facebook', 22)}<span class="t"><b>${esc(l.pageName)}</b><small>${esc(marque(l.marque).nom)}${l.igUser ? ' · Instagram @' + esc(l.igUser) : ' · pas d\'Instagram relié'}</small></span></div>`).join('') || '<p class="muted" style="margin:0;font-size:13px">Aucune Page reliée.</p>'}
     ${[['Historique importé', m.importe ? 'le ' + new Date(m.importe).toLocaleDateString('fr-FR') : 'non'], ['Dernière récupération', m.derniere ? new Date(m.derniere).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) + (m.par ? ' par ' + esc(m.par) : '') : '—']].map(([a, b]) => `<div class="kv"><span>${a}</span><b>${b}</b></div>`).join('')}
-    <div class="chips">${t ? `${isAdmin() ? `<button class="btn sm" data-a="metaPage">${lp.length ? 'Choisir les Pages' : 'Relier les Pages'}</button>` : ''}${lp.length ? `<button class="btn sm p" data-a="metaSync">${ic('refresh', 14)}Récupérer les statistiques</button>${isCom() ? `<button class="btn sm" data-a="metaImport">${ic('download', 14)}Importer l'historique</button>` : ''}` : ''}<button class="btn sm" data-a="metaLogout">Déconnecter</button>` : `<button class="btn sm p" data-a="metaLogin">Connecter Facebook</button>`}</div>
+    <div class="chips">${t ? `${isAdmin() ? `<button class="btn sm" data-a="metaPage">${lp.length ? 'Choisir les Pages' : 'Relier les Pages'}</button>` : ''}${lp.length ? `<button class="btn sm p" data-a="metaSync">${ic('refresh', 14)}Récupérer les statistiques</button>${isCom() ? `<button class="btn sm" data-a="metaImport">${ic('download', 14)}Importer l'historique</button>` : ''}` : ''}<button class="btn sm" data-a="metaDiag">Diagnostic</button><button class="btn sm" data-a="metaLogout">Déconnecter</button>` : `<button class="btn sm p" data-a="metaLogin">Connecter Facebook</button>`}</div>
     <p class="muted" style="margin:0;font-size:12.5px">Si une Page manque, reconnectez-vous et cochez-la dans la fenêtre Facebook (« Modifier l'accès »). TikTok reste à saisir à la main.</p></section>`;
 }
 
