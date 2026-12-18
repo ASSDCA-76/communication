@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 21;
+const APP_VERSION = 22;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -424,7 +424,7 @@ const marqueOpts = sel => opts(D().reglages.marques.map(m => [m.id, m.nom]), sel
 const personOpts = (sel, blank = '—') => opts([['', blank], ...D().personnes.slice().sort((a, b) => a.nom.localeCompare(b.nom, 'fr')).map(p => [p.id, p.nom])], sel);
 const campOpts = sel => opts([['', 'Aucune'], ...D().campagnes.map(c => [c.id, c.nom])], sel);
 const dateBox = (s, red) => { const d = parseD(s); return d ? `<span class="date${red ? ' red' : ''}">${pad(d.getDate())}<small>${MOIS[d.getMonth()].toUpperCase()}</small></span>` : '<span class="date">—</span>'; };
-const kpi = (v, l, sub, col = '#1C1C68', subcol = '#067647') => `<div class="kpi2"><b style="color:${col}">${v}</b><span>${l}</span>${sub ? `<em style="color:${subcol}">${sub}</em>` : ''}</div>`;
+const kpi = (v, l, sub, col = '#1C1C68', subcol = '#067647', acc) => `<div class="kpi2${acc ? ' acc' : ''}"${acc ? ` style="--ac:${acc[0]}"` : ''}>${acc ? `<span class="kic">${ic(acc[1], 18)}</span>` : ''}<b style="color:${acc ? '#101828' : col}">${v}</b><span>${l}</span>${sub ? `<em style="color:${subcol}">${sub}</em>` : ''}</div>`;
 const bar = (pct, col = '#1C1C68') => `<div class="bar"><i style="width:${Math.max(0, Math.min(100, pct))}%;background:${col}"></i></div>`;
 const hd = (title, n, col, right = '') => `<div class="bhd"><h2 style="${col ? 'color:' + col : ''}">${title}</h2>${n != null ? `<span class="nb" style="background:${col || '#1C1C68'}">${n}</span>` : ''}<span class="r">${right}</span></div>`;
 const monthKey = s => (s || '').slice(0, 7);
@@ -888,13 +888,14 @@ function monthChart(cur, old, y, y0, met) {
     <div class="lc-plot">
       ${ticks.map(t => `<i class="lc-g" style="top:${Y(t)}%"></i>`).join('')}
       <svg viewBox="0 0 1200 1000" preserveAspectRatio="none" aria-hidden="true">
-        ${c.length ? `<polygon points="${area}" fill="#1C1C68" fill-opacity=".07"/>` : ''}
-        ${old ? `<polyline points="${line(old)}" fill="none" stroke="#7A8494" stroke-width="2" stroke-dasharray="6 5" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>` : ''}
-        ${c.length ? `<polyline points="${line(c)}" fill="none" stroke="#1C1C68" stroke-width="2.5" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/>` : ''}
+        <defs><linearGradient id="lcg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2E5BBA" stop-opacity=".28"/><stop offset="1" stop-color="#2EC4B6" stop-opacity=".04"/></linearGradient></defs>
+        ${c.length ? `<polygon points="${area}" fill="url(#lcg)"/>` : ''}
+        ${old ? `<polyline points="${line(old)}" fill="none" stroke="#E8590C" stroke-width="2" stroke-dasharray="6 5" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>` : ''}
+        ${c.length ? `<polyline points="${line(c)}" fill="none" stroke="#2E5BBA" stroke-width="2.5" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/>` : ''}
       </svg>
       ${c.map((v, i) => `<b class="lc-d" style="left:${X(i)}%;top:${Y(v)}%"></b>`).join('')}
       ${best >= 0 && c[best] ? `<span class="lc-v" style="left:${X(best)}%;top:${Y(c[best])}%">${nf(c[best])}</span>` : ''}
-      ${MOIS.map((m, i) => `<div class="lc-h" style="left:${i * 100 / 12}%"><div class="lc-tip"><b>${MOIS_L[i]}</b>${i < lastM ? `<span><i style="background:#1C1C68"></i>${y} : ${fmt(cur[i])}</span>` : `<span class="muted">${y} : à venir</span>`}${old ? `<span><i style="background:#7A8494"></i>${y0} : ${fmt(old[i])}</span>` : ''}</div></div>`).join('')}
+      ${MOIS.map((m, i) => `<div class="lc-h" style="left:${i * 100 / 12}%"><div class="lc-tip"><b>${MOIS_L[i]}</b>${i < lastM ? `<span><i style="background:#2E5BBA"></i>${y} : ${fmt(cur[i])}</span>` : `<span class="muted">${y} : à venir</span>`}${old ? `<span><i style="background:#E8590C"></i>${y0} : ${fmt(old[i])}</span>` : ''}</div></div>`).join('')}
     </div>
     <div class="lc-x">${MOIS.map(m => `<span>${m}</span>`).join('')}</div>
   </div>
@@ -913,17 +914,17 @@ function vStats() {
   const cptOpts = allComptes().filter(c => ['facebook', 'instagram', 'tiktok', 'linkedin'].includes(c.canal) && (!F.marque || c.marque === F.marque)).map(c => [c.id, `${CANAUX[c.canal][0]} · ${c.nom}`]);
   const filtres = `<div class="sfilt"><select class="fsel" data-f="smq" aria-label="Marque"><option value="">Toutes les marques</option>${marqueOpts(S.filt.smq)}</select><select class="fsel" data-f="scan" aria-label="Canal"><option value="">Tous les canaux</option>${opts(Object.entries(CANAUX).map(([k, v]) => [k, v[0]]), S.filt.scan)}</select><select class="fsel" data-f="scpt" aria-label="Page ou compte"><option value="">Toutes les Pages et comptes</option>${opts(cptOpts, S.filt.scpt)}</select>${F.actif ? `<button class="btn sm" data-a="statReset">Effacer les filtres</button>` : ''}</div>`;
   const byMq = D().reglages.marques.map(m => ({ m, n: cur.ps.filter(p => p.marque === m.id).length })).filter(x => x.n);
-  const k = (v, l, a, b, inv) => kpi(v, l, cmpOk && b ? evoTxt(a, b, inv) + ` <span class="muted" style="font-weight:400">vs ${y0}</span>` : '', '#1C1C68', '#475467');
+  const k = (v, l, a, b, inv, acc) => kpi(v, l, cmpOk && b ? evoTxt(a, b, inv) + ` <span class="muted" style="font-weight:400">vs ${y0}</span>` : '', '#1C1C68', '#475467', acc);
   return shell(`
   <div class="pagehd"><div><h1>Statistiques ${y}</h1><p>${F.actif ? esc(statLabel()) + ' · ' : ''}bilan de l'année et comparaison avec ${y0}</p></div><div class="chips">${metaLinked() ? `<button class="btn" data-a="metaSync">${ic('refresh', 15)}Récupérer Facebook et Instagram</button>` : ''}<button class="btn" data-a="printBilan">${ic('print', 15)}Imprimer le bilan</button><select class="fsel" data-f="annee" aria-label="Année">${opts(years.map(x => [x, x]), y)}</select></div></div>
   ${filtres}
-  <div class="kpis">${k(cur.n, 'publications parues', cur.n, old.n)}${k(nf(cur.portee), 'personnes touchées', cur.portee, old.portee)}${k(nf(cur.inter), 'interactions', cur.inter, old.inter)}${F.actif ? k(pct1(cur.eng), 'taux d\'engagement', cur.eng, old.eng) : k(cur.presse, 'retombées presse', cur.presse, old.presse)}</div>
+  <div class="kpis">${k(cur.n, 'publications parues', cur.n, old.n, 0, ['#2E5BBA', 'send'])}${k(nf(cur.portee), 'personnes touchées', cur.portee, old.portee, 0, ['#0E9384', 'users'])}${k(nf(cur.inter), 'interactions', cur.inter, old.inter, 0, ['#7A5AF8', 'chart'])}${F.actif ? k(pct1(cur.eng), 'taux d\'engagement', cur.eng, old.eng, 0, ['#E8590C', 'flag']) : k(cur.presse, 'retombées presse', cur.presse, old.presse, 0, ['#E8590C', 'news'])}</div>
   ${!cmpOk && old.n + cur.n ? `<div class="notice">${ic('alert', 18)}<span>${old.ok ? `${y} est incomplète dans l'application` : `${y0} est incomplète dans l'application (publications enregistrées à partir du ${fmtD(dataStart())})`} : les évolutions ne sont pas calculées. ${metaLinked() ? '<button class="btn sm" data-a="metaImport">Importer l\'historique sur 2 ou 3 ans</button>' : 'Importez l\'historique Facebook et Instagram pour comparer les années.'}</span></div>` : ''}
   <section class="card">${hd(cmpOk ? `Mois par mois : ${y} et ${y0}` : `Mois par mois : ${y}`, null, null, `<div class="seg" style="min-width:300px">${[['n', 'Publications'], ['portee', 'Personnes'], ['inter', 'Interactions']].map(([a, l]) => `<button class="${met === a ? 'on' : ''}" data-a="smet" data-v="${a}">${l}</button>`).join('')}</div>`)}
     ${monthChart(cur.mois.map(m => m[met]), cmpOk ? old.mois.map(m => m[met]) : null, y, y0, met)}</section>
   <section class="card">${hd('Bilan annuel comparé', null, null, `<span class="muted" style="font-size:12.5px">${cols.length > 1 ? cols.length + ' années' : 'les années précédentes apparaîtront ici'}</span>`)}<div class="tblw">${bilanTable(cols, true)}</div>${coverNote(cols) ? `<p class="muted" style="margin:0;font-size:12.5px">${coverNote(cols)}</p>` : ''}</section>
   <div class="cgrid">
-    <section class="card">${hd('Par canal en ' + y)}${cur.canaux.length ? `<div class="tblw"><table class="tbl"><thead><tr><th>Canal</th><th>Publ.</th><th>Personnes</th><th>Interactions</th><th>vs ${y0}</th></tr></thead><tbody>${cur.canaux.map(x => { const o = old.canaux.find(c => c.k === x.k); return `<tr><td>${cchip(x.k, 18)} ${CANAUX[x.k][0]}</td><td>${x.n}</td><td>${x.r ? nf(x.r) : '—'}</td><td>${x.i ? nf(x.i) : '—'}</td><td>${!cmpOk ? '—' : o ? evoTxt(x.r || x.n, o.r || o.n) || '—' : '<span class="muted">nouveau</span>'}</td></tr>`; }).join('')}</tbody></table></div>` : '<p class="muted hempty">Aucune publication parue cette année.</p>'}</section>
+    <section class="card">${hd('Par canal en ' + y)}${cur.canaux.length ? `<div class="tblw"><table class="tbl"><thead><tr><th>Canal</th><th>Publ.</th><th>Personnes</th><th>Interactions</th><th>vs ${y0}</th></tr></thead><tbody>${cur.canaux.map(x => { const o = old.canaux.find(c => c.k === x.k); return `<tr><td>${cchip(x.k, 18)} ${CANAUX[x.k][0]}</td><td>${x.n}</td><td><div class="cbar"><i style="width:${Math.max(4, x.r * 100 / Math.max(1, ...cur.canaux.map(z => z.r)))}%;background:${CANAUX[x.k][2]}"></i><span>${x.r ? nf(x.r) : '—'}</span></div></td><td>${x.i ? nf(x.i) : '—'}</td><td>${!cmpOk ? '—' : o ? evoTxt(x.r || x.n, o.r || o.n) || '—' : '<span class="muted">nouveau</span>'}</td></tr>`; }).join('')}</tbody></table></div>` : '<p class="muted hempty">Aucune publication parue cette année.</p>'}</section>
     <section class="card">${hd('Par marque')}${byMq.map(x => `<div class="obj"><div class="hd2"><span>${esc(x.m.nom)}</span><b>${x.n}</b></div>${bar(x.n * 100 / cur.n, x.m.couleur)}</div>`).join('') || '<p class="muted hempty">—</p>'}</section>
     <section class="card">${hd('Publications les plus engageantes')}${top.map(p => `<a class="row rowlink" data-a="openPub" data-id="${p.id}"><span class="cns">${(p.canaux || []).slice(0, 2).map(k => cchip(k, 18)).join('')}</span><span class="t"><b>${esc(p.titre)}</b><small>${fmtD(p.date)}</small></span><b>${nf(statVal(p, 'interactions'))}</b></a>`).join('') || '<p class="muted hempty">Saisissez ou récupérez les résultats des publications parues pour voir ce classement.</p>'}</section>
   </div>
