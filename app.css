@@ -779,3 +779,5 @@ textarea.titlein{resize:none;field-sizing:content;line-height:1.25;font-family:M
 .lgt.has span{display:none}
 .lgi{display:flex;flex-direction:column;min-width:0}.lgi b{font-size:14px}.lgi small{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .empty2{display:flex;gap:12px;align-items:center;color:var(--muted);font-size:13.5px;background:#F7F8FC;border-radius:12px;padding:14px}.empty2 p{margin:0}
+.sfilt{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.sfilt .fsel{min-width:0;flex:0 1 auto}
+@media (max-width:860px){.sfilt .fsel{flex:1 1 140px}}
