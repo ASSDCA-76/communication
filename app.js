@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 6;
+const APP_VERSION = 7;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -155,6 +155,7 @@ const DemoStore = {
     return { itemId: 'd' + uid(), name: file.name, webUrl: url, thumb: url, size: file.size, mime: file.type };
   },
   async thumb(m) { return m.thumb || ''; },
+  async blob(m) { if (!m.webUrl || !m.webUrl.startsWith('data:')) return null; return (await fetch(m.webUrl)).blob(); },
   async remove() { /* rien en démonstration */ },
   async listAccess() { const db = this.db(); return db.acc || [{ id: 'own', roles: ['owner'], nom: 'Utilisateur démo', email: 'demo@assdca.local', type: 'user' }]; },
   async grantAccess(email, role) { const db = this.db(); db.acc = (db.acc || [{ id: 'own', roles: ['owner'], nom: 'Utilisateur démo', email: 'demo@assdca.local', type: 'user' }]).filter(a => a.email !== email); db.acc.push({ id: 'a' + uid(), roles: [role], nom: email, email, type: 'user' }); this.put(db); },
@@ -274,6 +275,7 @@ const GraphStore = {
     }
     return { itemId: it.id, name: it.name, webUrl: it.webUrl, size: it.size, mime: file.type };
   },
+  async blob(m) { if (!m.itemId) return null; const r = await this.gf(`/drives/${this.driveId}/items/${m.itemId}/content`, { raw: true }); return r.blob(); },
   async thumb(m) {
     if (!m.itemId) return '';
     const r = await this.gf(`/drives/${this.driveId}/items/${m.itemId}/thumbnails/0/medium`, { nullOn404: true });
@@ -647,7 +649,7 @@ function vPublication() {
     <div class="col">${tab ? `<span class="slab">Aperçu</span>${preview}` : ''}</div>
     <div class="col">
       <section class="card">${hd('Diffusion', null, null, ro ? '' : `<button class="btn sm" data-a="editPubMeta" data-id="${p.id}">${ic('edit', 14)}Modifier</button>`)}
-        ${[['Date et heure', p.date ? fmtD(p.date) + (p.heure ? ' à ' + p.heure : '') : '—'], ['Canaux', (p.canaux || []).map(k => CANAUX[k][0]).join(' · ') || '—'], ['Rédaction', pname(p.redacteur) || '—'], ['Validation', validateur], ['Campagne', camp ? `<a href="#/campagne/${camp.id}">${esc(camp.nom)}</a>` : '—'], ['Demande liée', dem ? `<a href="#/demandes/${dem.id}">${esc(dem.titre)}</a>` : '—'], ['Coût', p.cout ? eur(p.cout) : '—']].map(([a, b]) => `<div class="kv"><span>${a}</span><b>${b}</b></div>`).join('')}
+        ${[['Date et heure', p.date ? fmtD(p.date) + (p.heure ? ' à ' + p.heure : '') : '—'], ['Canaux', (p.canaux || []).map(k => CANAUX[k][0]).join(' · ') || '—'], ['Rédaction', pname(p.redacteur) || '—'], ['Validation', validateur], ['Campagne', camp ? `<a href="#/campagne/${camp.id}">${esc(camp.nom)}</a>` : '—'], ['Demande liée', dem ? `<a href="#/demandes/${dem.id}">${esc(dem.titre)}</a>` : '—'], ['Coût', p.cout ? eur(p.cout) : '—'], ...(p.fb && p.fb.id ? [['Facebook', p.statut === 'pub' ? 'publié automatiquement' : `programmé pour le ${new Date(p.fb.pour).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}`]] : [])].map(([a, b]) => `<div class="kv"><span>${a}</span><b>${b}</b></div>`).join('')}
         ${Object.entries(p.stats || {}).map(([k, v]) => `<div class="kv"><span>${cchip(k, 16)} ${CANAUX[k][0]}</span><b>${(+v.portee || 0).toLocaleString('fr-FR')} pers. · ${(+v.interactions || 0).toLocaleString('fr-FR')} inter.${(p.liens || {})[k] ? ` <a href="${esc(p.liens[k])}" target="_blank" rel="noopener" aria-label="Voir le post">${ic('link', 13)}</a>` : ''}</b></div>`).join('')}${p.statut === 'pub' ? `<div class="kv"><span>Personnes touchées</span><b>${p.portee ? Number(p.portee).toLocaleString('fr-FR') : '—'}</b></div><div class="kv"><span>Interactions</span><b>${p.interactions ? Number(p.interactions).toLocaleString('fr-FR') : '—'}</b></div>` : ''}
       </section>
       <section class="card">${hd('Avant de valider', `${nChk}/${CHECKS.length}`, nChk === CHECKS.length ? '#067647' : '#B54708')}${CHECKS.map(([k, l]) => `<label class="cbrow"><input type="checkbox" class="check" data-chk="${k}" ${chk[k] ? 'checked' : ''} ${ro ? 'disabled' : ''}>${l}</label>`).join('')}</section>
@@ -799,30 +801,81 @@ function budgetYear(y) {
   return { prev: Object.values(b).reduce((a, v) => a + (+v || 0), 0), eng: sum(deps.filter(isEng)), real: sum(deps.filter(isReal)), deps, b };
 }
 
-/* ---------- Statistiques ---------- */
-function vStats() {
-  const y = S.filt.annee;
-  const ps = D().publications.filter(p => p.statut === 'pub' && (p.date || '').startsWith(y));
+/* ---------- Statistiques et bilan annuel ---------- */
+const perC = (p, k, f) => p.stats && p.stats[k] ? +p.stats[k][f] || 0 : (p.canaux || []).length === 1 ? +p[f] || 0 : 0;
+function yearData(y) {
+  const d = D();
+  const ps = d.publications.filter(p => p.statut === 'pub' && (p.date || '').startsWith(y));
   const portee = sum(ps, p => +p.portee || 0), inter = sum(ps, p => +p.interactions || 0);
-  const nls = D().newsletters.filter(n => (n.mois || '').startsWith(y) && n.ouverture);
-  const rts = D().retombees.filter(r => (r.date || '').startsWith(y));
-  const byM = MOIS.map((m, i) => { const k = `${y}-${pad(i + 1)}`; const a = ps.filter(p => monthKey(p.date) === k); return { m, n: a.length, r: sum(a, p => +p.portee || 0) }; });
-  const maxN = Math.max(1, ...byM.map(x => x.n));
-  const per = (p, k, f) => p.stats && p.stats[k] ? +p.stats[k][f] || 0 : (p.canaux || []).length === 1 ? +p[f] || 0 : 0;
-  const byC = Object.keys(CANAUX).map(k => { const a = ps.filter(p => (p.canaux || []).includes(k)); return { k, n: a.length, r: sum(a, p => per(p, k, 'portee')), i: sum(a, p => per(p, k, 'interactions')) }; }).filter(x => x.n);
-  const byMq = D().reglages.marques.map(m => ({ m, n: ps.filter(p => p.marque === m.id).length })).filter(x => x.n);
-  const top = ps.slice().sort((a, b) => (+b.interactions || 0) - (+a.interactions || 0)).filter(p => p.interactions).slice(0, 5);
-  const years = [...new Set([today().slice(0, 4), ...D().publications.map(p => (p.date || '').slice(0, 4)).filter(Boolean)])].sort().reverse();
+  const nls = d.newsletters.filter(n => (n.mois || '').startsWith(y));
+  const nlo = nls.filter(n => n.ouverture);
+  const rts = d.retombees.filter(r => (r.date || '').startsWith(y));
+  const bd = budgetYear(y);
+  return {
+    y, ps, n: ps.length, portee, inter, eng: portee ? inter * 100 / portee : null,
+    presse: rts.length, presPos: rts.filter(r => r.ton !== 'neg' && r.ton !== 'neutre').length,
+    communiques: d.communiques.filter(c => (c.date || '').startsWith(y)).length,
+    nl: nls.filter(n => n.statut === 'pub' || n.dateEnvoi).length, nlOuv: nlo.length ? sum(nlo, n => +n.ouverture || 0) / nlo.length : null,
+    demandes: d.demandes.filter(x => (x.creeLe || '').startsWith(y)).length, livrees: d.demandes.filter(x => x.statut === 'livree' && (x.livreeLe || x.creeLe || '').startsWith(y)).length,
+    campagnes: d.campagnes.filter(c => (c.debut || '').startsWith(y)).length,
+    prev: bd.prev, real: bd.real, cpp: portee && bd.real ? bd.real / portee : null,
+    mois: MOIS.map((m, i) => { const k = `${y}-${pad(i + 1)}`; const a = ps.filter(p => monthKey(p.date) === k); return { n: a.length, portee: sum(a, p => +p.portee || 0), inter: sum(a, p => +p.interactions || 0) }; }),
+    canaux: Object.keys(CANAUX).map(k => { const a = ps.filter(p => (p.canaux || []).includes(k)); return { k, n: a.length, r: sum(a, p => perC(p, k, 'portee')), i: sum(a, p => perC(p, k, 'interactions')) }; }).filter(x => x.n)
+  };
+}
+const evo = (a, b) => b ? Math.round((a - b) * 100 / b) : null;
+const evoTxt = (a, b, inv) => { const e = evo(a, b); if (e == null) return ''; const good = inv ? e <= 0 : e >= 0; return `<span style="color:${e === 0 || inv === 2 ? '#475467' : good ? '#067647' : '#B42318'}">${e > 0 ? '+' : ''}${e} %</span>`; };
+const nf = v => v == null ? '—' : Math.round(v).toLocaleString('fr-FR');
+const statYears = () => [...new Set([today().slice(0, 4), ...D().publications.map(p => (p.date || '').slice(0, 4)).filter(Boolean), ...D().depenses.map(x => (x.date || '').slice(0, 4)).filter(Boolean)])].sort().reverse();
+const BILAN_ROWS = [
+  ['Publications parues', x => x.n, nf], ['Personnes touchées', x => x.portee, nf], ['Interactions', x => x.inter, nf],
+  ['Taux d\'engagement', x => x.eng, v => v == null ? '—' : v.toFixed(1).replace('.', ',') + ' %'],
+  ['Campagnes lancées', x => x.campagnes, nf], ['Demandes reçues des pôles', x => x.demandes, nf], ['Demandes livrées', x => x.livrees, nf],
+  ['Communiqués de presse', x => x.communiques, nf], ['Retombées presse', x => x.presse, nf],
+  ['Newsletters envoyées', x => x.nl, nf], ['Ouverture moyenne newsletter', x => x.nlOuv, v => v == null ? '—' : Math.round(v) + ' %'],
+  ['Budget réalisé', x => x.real, v => eur(v), 2], ['Coût par personne touchée', x => x.cpp, v => v == null ? '—' : v.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €', 1]
+];
+function bilanTable(cols, cls = 'tbl') {
+  const last = cols[cols.length - 1], prev = cols[cols.length - 2];
+  return `<table class="${cls}"><thead><tr><th>Indicateur</th>${cols.map(c => `<th class="n">${c.y}</th>`).join('')}${prev ? `<th class="n">Évolution ${prev.y} → ${last.y}</th>` : ''}</tr></thead><tbody>${BILAN_ROWS.map(([l, f, fmt, inv]) => `<tr><td>${l}</td>${cols.map(c => `<td class="n">${fmt(f(c))}</td>`).join('')}${prev ? `<td class="n"><b>${f(last) != null && f(prev) != null ? evoTxt(f(last), f(prev), inv) || '—' : '—'}</b></td>` : ''}</tr>`).join('')}</tbody></table>`;
+}
+function vStats() {
+  const y = S.filt.annee, y0 = String(+y - 1);
+  const cur = yearData(y), old = yearData(y0);
+  const years = statYears();
+  const cols = years.filter(x => x <= y).slice(0, 4).reverse().map(yearData);
+  const met = S.sel.smet || 'n';
+  const mx = Math.max(1, ...cur.mois.map(m => m[met]), ...old.mois.map(m => m[met]));
+  const top = cur.ps.slice().sort((a, b) => (+b.interactions || 0) - (+a.interactions || 0)).filter(p => p.interactions).slice(0, 5);
+  const byMq = D().reglages.marques.map(m => ({ m, n: cur.ps.filter(p => p.marque === m.id).length })).filter(x => x.n);
+  const k = (v, l, a, b, inv) => kpi(v, l, b ? evoTxt(a, b, inv) + ` <span class="muted" style="font-weight:400">vs ${y0}</span>` : '', '#1C1C68', '#475467');
   return shell(`
-  <div class="pagehd"><div><h1>Statistiques</h1><p>Calculées à partir des résultats saisis sur les publications, la newsletter et la revue de presse</p></div><div class="chips">${Meta.on() && (D().reglages.meta || {}).pageId ? `<button class="btn" data-a="metaSync">${ic('refresh', 15)}Récupérer Facebook et Instagram</button>` : ''}<select class="fsel" data-f="annee" aria-label="Année">${opts(years.map(x => [x, x]), y)}</select></div></div>
-  <div class="kpis">${kpi(ps.length, 'publications parues en ' + y)}${kpi(portee ? portee.toLocaleString('fr-FR') : '—', 'personnes touchées')}${kpi(inter ? inter.toLocaleString('fr-FR') : '—', 'interactions', portee && inter ? (inter * 100 / portee).toFixed(1).replace('.', ',') + ' % d\'engagement' : '')}${kpi(rts.length, 'retombées presse', nls.length ? 'newsletter : ' + Math.round(sum(nls, n => +n.ouverture || 0) / nls.length) + ' % d\'ouverture' : '')}</div>
+  <div class="pagehd"><div><h1>Statistiques ${y}</h1><p>Bilan de l'année et comparaison avec ${y0}</p></div><div class="chips">${Meta.on() && (D().reglages.meta || {}).pageId ? `<button class="btn" data-a="metaSync">${ic('refresh', 15)}Récupérer Facebook et Instagram</button>` : ''}<button class="btn" data-a="printBilan">${ic('print', 15)}Imprimer le bilan</button><select class="fsel" data-f="annee" aria-label="Année">${opts(years.map(x => [x, x]), y)}</select></div></div>
+  <div class="kpis">${k(cur.n, 'publications parues', cur.n, old.n)}${k(nf(cur.portee), 'personnes touchées', cur.portee, old.portee)}${k(nf(cur.inter), 'interactions', cur.inter, old.inter)}${k(cur.presse, 'retombées presse', cur.presse, old.presse)}</div>
+  <section class="card">${hd(`Mois par mois : ${y} et ${y0}`, null, null, `<div class="seg" style="min-width:300px">${[['n', 'Publications'], ['portee', 'Personnes'], ['inter', 'Interactions']].map(([a, l]) => `<button class="${met === a ? 'on' : ''}" data-a="smet" data-v="${a}">${l}</button>`).join('')}</div>`)}
+    <div class="vbars vcmp">${cur.mois.map((m, i) => `<div class="vb" title="${MOIS_L[i]} : ${nf(m[met])} en ${y}, ${nf(old.mois[i][met])} en ${y0}"><span class="vv">${m[met] ? nf(m[met]) : ''}</span><div class="pair"><i class="o" style="height:${old.mois[i][met] * 100 / mx}%"></i><i style="height:${m[met] * 100 / mx}%"></i></div><span class="vl">${MOIS[i]}</span></div>`).join('')}</div>
+    <div class="chips" style="font-size:12.5px;color:#475467"><span><i class="lg" style="background:#1C1C68"></i>${y}</span><span><i class="lg" style="background:#B8BCE0"></i>${y0}</span></div></section>
+  <section class="card">${hd('Bilan annuel comparé', null, null, `<span class="muted" style="font-size:12.5px">${cols.length > 1 ? cols.length + ' années' : 'les années précédentes apparaîtront ici (importez l\'historique Facebook et Instagram)'}</span>`)}<div class="tblw">${bilanTable(cols, 'tbl bil')}</div></section>
   <div class="cgrid">
-    <section class="card">${hd('Publications par mois')}<div class="vbars">${byM.map(x => `<div class="vb" title="${x.n} publication(s) · ${x.r.toLocaleString('fr-FR')} personnes"><span class="vv">${x.n || ''}</span><i style="height:${x.n * 100 / maxN}%"></i><span class="vl">${x.m}</span></div>`).join('')}</div></section>
-    <section class="card">${hd('Par canal')}${byC.length ? `<div class="tblw"><table class="tbl"><thead><tr><th>Canal</th><th>Publ.</th><th>Personnes</th><th>Interactions</th></tr></thead><tbody>${byC.map(x => `<tr><td>${cchip(x.k, 18)} ${CANAUX[x.k][0]}</td><td>${x.n}</td><td>${x.r ? x.r.toLocaleString('fr-FR') : '—'}</td><td>${x.i ? x.i.toLocaleString('fr-FR') : '—'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted hempty">Aucune publication parue cette année.</p>'}</section>
-    <section class="card">${hd('Par marque')}${byMq.map(x => `<div class="obj"><div class="hd2"><span>${esc(x.m.nom)}</span><b>${x.n}</b></div>${bar(x.n * 100 / ps.length, x.m.couleur)}</div>`).join('') || '<p class="muted hempty">—</p>'}</section>
-    <section class="card">${hd('Publications les plus engageantes')}${top.map(p => `<a class="row rowlink" data-a="openPub" data-id="${p.id}"><span class="cns">${(p.canaux || []).slice(0, 2).map(k => cchip(k, 18)).join('')}</span><span class="t"><b>${esc(p.titre)}</b><small>${fmtD(p.date)}</small></span><b>${(+p.interactions).toLocaleString('fr-FR')}</b></a>`).join('') || '<p class="muted hempty">Saisissez les résultats des publications parues pour voir ce classement.</p>'}</section>
+    <section class="card">${hd('Par canal en ' + y)}${cur.canaux.length ? `<div class="tblw"><table class="tbl"><thead><tr><th>Canal</th><th>Publ.</th><th>Personnes</th><th>Interactions</th><th>vs ${y0}</th></tr></thead><tbody>${cur.canaux.map(x => { const o = old.canaux.find(c => c.k === x.k); return `<tr><td>${cchip(x.k, 18)} ${CANAUX[x.k][0]}</td><td>${x.n}</td><td>${x.r ? nf(x.r) : '—'}</td><td>${x.i ? nf(x.i) : '—'}</td><td>${o ? evoTxt(x.r || x.n, o.r || o.n) || '—' : '<span class="muted">nouveau</span>'}</td></tr>`; }).join('')}</tbody></table></div>` : '<p class="muted hempty">Aucune publication parue cette année.</p>'}</section>
+    <section class="card">${hd('Par marque')}${byMq.map(x => `<div class="obj"><div class="hd2"><span>${esc(x.m.nom)}</span><b>${x.n}</b></div>${bar(x.n * 100 / cur.n, x.m.couleur)}</div>`).join('') || '<p class="muted hempty">—</p>'}</section>
+    <section class="card">${hd('Publications les plus engageantes')}${top.map(p => `<a class="row rowlink" data-a="openPub" data-id="${p.id}"><span class="cns">${(p.canaux || []).slice(0, 2).map(k => cchip(k, 18)).join('')}</span><span class="t"><b>${esc(p.titre)}</b><small>${fmtD(p.date)}</small></span><b>${nf(+p.interactions)}</b></a>`).join('') || '<p class="muted hempty">Saisissez ou récupérez les résultats des publications parues pour voir ce classement.</p>'}</section>
   </div>
-  <p class="muted" style="margin:0;font-size:12.5px">${Meta.on() ? 'Facebook et Instagram : chiffres récupérés automatiquement (bouton ci-dessus ou Paramètres). TikTok et les autres canaux : à saisir sur chaque publication (« Saisir les résultats »).' : 'Les chiffres des réseaux sociaux se saisissent sur chaque publication (« Saisir les résultats »).'}</p>`, '<b>Statistiques</b>');
+  <p class="muted" style="margin:0;font-size:12.5px">${Meta.on() ? 'Facebook et Instagram : chiffres récupérés automatiquement. TikTok et les autres canaux : à saisir sur chaque publication (« Saisir les résultats »).' : 'Les chiffres des réseaux sociaux se saisissent sur chaque publication (« Saisir les résultats »).'}</p>`, '<b>Statistiques</b>');
+}
+function printBilan() {
+  const y = S.filt.annee, y0 = String(+y - 1);
+  const cur = yearData(y), old = yearData(y0);
+  const cols = statYears().filter(x => x <= y).slice(0, 4).reverse().map(yearData);
+  const ev = (a, b) => { const e = evo(a, b); return e == null ? '' : ` (${e > 0 ? '+' : ''}${e} % par rapport à ${y0})`; };
+  const top = cur.ps.slice().sort((a, b) => (+b.interactions || 0) - (+a.interactions || 0)).filter(p => p.interactions).slice(0, 5);
+  const plain = s => s.replace(/<[^>]+>/g, '');
+  printDoc('Bilan communication ' + y, `<h1>Bilan de la communication ${y}</h1>
+  <p>En ${y}, l'ASSDCA a publié <b>${cur.n} contenus</b>${ev(cur.n, old.n)}, qui ont touché <b>${nf(cur.portee)} personnes</b>${ev(cur.portee, old.portee)} et suscité <b>${nf(cur.inter)} interactions</b>${ev(cur.inter, old.inter)}. ${cur.campagnes ? `${cur.campagnes} campagne${cur.campagnes > 1 ? 's ont été menées' : ' a été menée'}. ` : ''}${cur.presse ? `La presse a parlé de l'association ${cur.presse} fois. ` : ''}${cur.real ? `Le budget de communication réalisé s'élève à ${eur(cur.real)}${cur.prev ? ' pour un prévisionnel de ' + eur(cur.prev) : ''}.` : ''}</p>
+  <h1 style="font-size:13pt;margin-top:18px">Indicateurs comparés</h1>${plain(bilanTable(cols, '')).replace('<table class="">', '<table>')}
+  ${cur.canaux.length ? `<h1 style="font-size:13pt;margin-top:18px">Par canal</h1><table><thead><tr><th>Canal</th><th class="n">Publications</th><th class="n">Personnes touchées</th><th class="n">Interactions</th></tr></thead><tbody>${cur.canaux.map(x => `<tr><td>${CANAUX[x.k][0]}</td><td class="n">${x.n}</td><td class="n">${nf(x.r)}</td><td class="n">${nf(x.i)}</td></tr>`).join('')}</tbody></table>` : ''}
+  ${top.length ? `<h1 style="font-size:13pt;margin-top:18px">Publications les plus engageantes</h1><table><tbody>${top.map(p => `<tr><td>${fmtD(p.date)}</td><td>${esc(p.titre)}</td><td class="n">${nf(+p.interactions)} interactions</td></tr>`).join('')}</tbody></table>` : ''}
+  <p style="margin-top:14px;font-size:9.5pt;color:#475467">Sources : statistiques Facebook et Instagram récupérées automatiquement, chiffres saisis par le service communication pour les autres canaux. Situation au ${fmtD(today())}.</p>`);
 }
 
 /* ---------- Budget ---------- */
@@ -896,7 +949,7 @@ function vParametres() {
 
 /* ---------- Facebook et Instagram (Meta Graph API) ---------- */
 const META_V = 'v23.0';
-const META_SCOPES = 'pages_show_list,pages_read_engagement,read_insights,instagram_basic,instagram_manage_insights,business_management';
+const META_SCOPES = 'pages_show_list,pages_read_engagement,read_insights,instagram_basic,instagram_manage_insights,business_management,pages_manage_posts';
 const META_KEY = 'assdca_com_meta';
 const appUrl = () => location.origin + location.pathname.replace(/index\.html$/, '');
 const Meta = {
@@ -972,9 +1025,10 @@ function recalcPub(p) {
 // Associe chaque post récupéré à une publication : lien déjà saisi, sinon même jour et texte proche
 function matchPosts(pubs, posts, canal) {
   const used = new Set(), out = [];
-  pubs.forEach(p => { const l = (p.liens || {})[canal]; if (!l) return; const po = posts.find(x => x.permalink && (x.permalink === l || l.includes(x.id.split('_').pop()) || x.permalink.includes(l.replace(/\/$/, '').split('/').pop()))); if (po) { used.add(po.id); out.push([p, po]); } });
+  pubs.forEach(p => { if (canal !== 'facebook' || !p.fb || !p.fb.id) return; const po = posts.find(x => x.id === p.fb.id || x.id.split('_').pop() === String(p.fb.id).split('_').pop()); if (po) { used.add(po.id); out.push([p, po]); } });
+  pubs.forEach(p => { if (out.some(o => o[0] === p)) return; const l = (p.liens || {})[canal]; if (!l) return; const po = posts.find(x => x.permalink && (x.permalink === l || l.includes(x.id.split('_').pop()) || x.permalink.includes(l.replace(/\/$/, '').split('/').pop()))); if (po) { used.add(po.id); out.push([p, po]); } });
   pubs.forEach(p => {
-    if ((p.liens || {})[canal] || !p.date) return;
+    if ((p.liens || {})[canal] || !p.date || out.some(o => o[0] === p)) return;
     const cands = posts.filter(x => !used.has(x.id) && localDay(x.date) === p.date);
     if (!cands.length) return;
     const txt = ((p.textes || {})[canal] || Object.values(p.textes || {}).join(' ')) + ' ' + p.titre;
@@ -993,12 +1047,12 @@ async function metaPage() {
 async function fetchPosts(page, days, quiet) {
   const since = Math.floor((Date.now() - days * 864e5) / 1000);
   if (!quiet) toast('Lecture des publications Facebook…');
-  const fb = (await Meta.list(`${page.id}/published_posts?fields=id,message,created_time,permalink_url,shares,reactions.summary(total_count).limit(0),comments.summary(total_count).limit(0)&since=${since}&limit=100`, 500, page.access_token))
+  const fb = (await Meta.list(`${page.id}/published_posts?fields=id,message,created_time,permalink_url,shares,reactions.summary(total_count).limit(0),comments.summary(total_count).limit(0)&since=${since}&limit=100`, 1500, page.access_token))
     .map(x => ({ id: x.id, canal: 'facebook', date: x.created_time, text: x.message || '', permalink: x.permalink_url, inter: ((x.reactions && x.reactions.summary.total_count) || 0) + ((x.comments && x.comments.summary.total_count) || 0) + ((x.shares && x.shares.count) || 0) }));
   let ig = [];
   if (page.instagram_business_account) {
     if (!quiet) toast('Lecture des publications Instagram…');
-    ig = (await Meta.list(`${page.instagram_business_account.id}/media?fields=id,caption,timestamp,permalink,like_count,comments_count&limit=100`, 500, page.access_token))
+    ig = (await Meta.list(`${page.instagram_business_account.id}/media?fields=id,caption,timestamp,permalink,like_count,comments_count&limit=100`, 1500, page.access_token))
       .filter(x => new Date(x.timestamp) / 1000 > since)
       .map(x => ({ id: x.id, canal: 'instagram', date: x.timestamp, text: x.caption || '', permalink: x.permalink, inter: (x.like_count || 0) + (x.comments_count || 0) }));
   }
@@ -1022,19 +1076,19 @@ const applyStats = (p, canal, s) => { p.stats = p.stats || {}; p.stats[canal] = 
 async function metaSync(quiet) {
   const page = await metaPage();
   const { fb, ig } = await fetchPosts(page, 400, quiet);
-  const pubs = D().publications.filter(p => p.statut === 'pub');
+  const pubs = D().publications.filter(p => p.statut === 'pub' || (p.statut === 'prog' && p.fb && p.fb.id && p.date <= today()));
   const pairs = matchPosts(pubs.filter(p => (p.canaux || []).includes('facebook')), fb, 'facebook').concat(matchPosts(pubs.filter(p => (p.canaux || []).includes('instagram')), ig, 'instagram'));
   const res = await inBatches(pairs, async ([p, po]) => [p.id, po.canal, await postStats(po, page.access_token)], 'Statistiques');
   await mutate(d => {
-    res.forEach(([id, canal, s]) => { const p = d.publications.find(x => x.id === id); if (p) applyStats(p, canal, s); });
+    res.forEach(([id, canal, s]) => { const p = d.publications.find(x => x.id === id); if (p) { applyStats(p, canal, s); if (p.statut === 'prog') p.statut = 'pub'; } });
     d.reglages.meta = Object.assign({}, d.reglages.meta, { derniere: new Date().toISOString(), par: S.user.nom });
   }, `a récupéré les statistiques Facebook et Instagram (${res.length} publication${res.length > 1 ? 's' : ''})`);
   return res.length;
 }
 // Import de l'historique : chaque post absent de l'application devient une publication « Publiée »
-async function metaImport() {
+async function metaImport(years = 1) {
   const page = await metaPage();
-  const { fb, ig } = await fetchPosts(page, 366);
+  const { fb, ig } = await fetchPosts(page, 366 * years);
   const pubs = D().publications;
   const known = new Set();
   pubs.forEach(p => Object.values(p.liens || {}).forEach(l => known.add(l)));
@@ -1060,6 +1114,37 @@ async function metaImport() {
   }, `a importé ${groups.length} publication${groups.length > 1 ? 's' : ''} depuis Facebook et Instagram`);
   return { n: groups.length };
 }
+/* Programmation sur la Page Facebook : Facebook publie lui-même à l'heure prévue */
+const fbWhen = p => { const [h, m] = (p.heure || '10:00').split(':').map(Number); const d = parseD(p.date); d.setHours(h, m || 0, 0, 0); return d; };
+function fbCheck(p) {
+  if (!Meta.on() || !(p.canaux || []).includes('facebook') || !(D().reglages.meta || {}).pageId) return null;
+  if (!((p.textes || {}).facebook || '').trim()) return 'Pas de texte Facebook : la publication n\'est pas envoyée à Facebook.';
+  if (!p.date) return 'Pas de date de diffusion : la publication n\'est pas envoyée à Facebook.';
+  const t = fbWhen(p).getTime(), now = Date.now();
+  if (t < now + 10 * 60000) return 'Date trop proche ou passée : Facebook exige au moins 10 minutes d\'avance. Publiez-la à la main.';
+  if (t > now + 30 * 864e5) return 'Date à plus de 30 jours : Facebook refuse. Validez de nouveau dans les 30 jours avant la date.';
+  return 'ok';
+}
+async function fbSchedule(p) {
+  const page = await metaPage();
+  const when = Math.floor(fbWhen(p).getTime() / 1000);
+  const msg = p.textes.facebook;
+  const img = (p.medias || []).map(id => D().medias.find(m => m.id === id)).find(m => m && m.type !== 'video' && m.type !== 'document');
+  let blob = null; if (img) { try { blob = await store.blob(img); } catch (e) { blob = null; } }
+  const fd = new FormData();
+  fd.append('access_token', page.access_token); fd.append('published', 'false'); fd.append('scheduled_publish_time', String(when));
+  let url;
+  if (blob) { fd.append('source', blob, img.name || 'image.jpg'); fd.append('caption', msg); fd.append('unpublished_content_type', 'SCHEDULED'); url = `${page.id}/photos`; }
+  else { fd.append('message', msg); url = `${page.id}/feed`; }
+  const r = await fetch(`https://graph.facebook.com/${META_V}/${url}`, { method: 'POST', body: fd });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) { const e = j.error || {}; if (e.code === 190) { Meta.logout(); throw { code: 'metalogin', msg: 'Connexion Facebook expirée : reconnectez-vous puis validez de nouveau.' }; } throw { msg: 'Facebook a refusé la programmation : ' + (e.error_user_msg || e.message || r.status) }; }
+  return { id: j.post_id || j.id, pour: new Date(when * 1000).toISOString(), le: new Date().toISOString(), par: S.user.nom, image: !!blob };
+}
+async function fbUnschedule(p) {
+  if (!p.fb || !p.fb.id || p.statut === 'pub' || !Meta.tok()) return false;
+  try { const page = await metaPage(); const r = await fetch(`https://graph.facebook.com/${META_V}/${p.fb.id}?access_token=${encodeURIComponent(page.access_token)}`, { method: 'DELETE' }); return r.ok; } catch (e) { return false; }
+}
 async function choosePage() {
   const pages = await Meta.pages();
   if (!pages.length) {
@@ -1077,7 +1162,7 @@ const metaActions = {
   metaLogin: () => Meta.login(),
   metaLogout: () => { Meta.logout(); render(); toast('Facebook déconnecté de cet appareil'); },
   metaPage: () => act(async () => { try { await choosePage(); } catch (e) { throw metaErr(e); } }, 'Page Facebook enregistrée'),
-  metaImport: () => { if (!Meta.tok()) { Meta.login(); return; } if (!confirm('Importer les publications Facebook et Instagram des 12 derniers mois ? Celles déjà présentes dans l\'application ne seront pas dupliquées.')) return; act(async () => { try { S.metaRes = (await metaImport()).n; } catch (e) { throw metaErr(e); } }).then(() => { if (S.metaRes != null) toast(S.metaRes ? `${S.metaRes} publication${S.metaRes > 1 ? 's importées' : ' importée'} (marque ASSDCA par défaut, à corriger si besoin)` : 'Rien à importer : tout est déjà dans l\'application.'); S.metaRes = null; }); },
+  metaImport: () => { if (!Meta.tok()) { Meta.login(); return; } openForm({ title: 'Importer l\'historique Facebook et Instagram', submit: 'Importer', fields: [{ n: 'y', l: 'Période', t: 'select', o: [['1', '12 derniers mois'], ['2', '2 dernières années'], ['3', '3 dernières années']], full: 1 }, { n: 'x', t: 'info', html: '<p class="muted" style="margin:0;font-size:13px">Les posts déjà présents dans l\'application ne seront pas dupliqués. Facebook ne fournit plus toujours le nombre de personnes touchées pour les posts de plus de deux ans : seules les interactions remontent alors.</p>' }], values: { y: '2' }, onSubmit: v => act(async () => { try { S.metaRes = (await metaImport(+v.y)).n; } catch (e) { throw metaErr(e); } }).then(() => { if (S.metaRes != null) toast(S.metaRes ? `${S.metaRes} publication${S.metaRes > 1 ? 's importées' : ' importée'} (marque ASSDCA par défaut, à corriger si besoin)` : 'Rien à importer : tout est déjà dans l\'application.'); S.metaRes = null; }) }); },
   metaSync: () => { if (!Meta.tok()) { Meta.login(); return; } act(async () => { try { const n = await metaSync(); S.metaRes = n; } catch (e) { throw metaErr(e); } }, '').then(() => { if (S.metaRes != null) toast(S.metaRes ? `Statistiques mises à jour pour ${S.metaRes} publication${S.metaRes > 1 ? 's' : ''}` : 'Aucune publication parue n\'a été retrouvée sur Facebook ou Instagram : ajoutez le lien du post dans la fiche.'); S.metaRes = null; }); }
 };
 function metaCard() {
@@ -1300,12 +1385,18 @@ const A = {
   },
   /* Publication */
   submitPub: el => { const p = pubById(PID(el)); if (!(p.canaux || []).some(k => ((p.textes || {})[k] || '').trim())) { toast('Rédigez au moins un texte avant de soumettre.', true); return; } editPub(p.id, x => { x.statut = 'valid'; x.soumisLe = today(); }, `a soumis « ${p.titre} » à validation`, 'Soumise à ' + (pname(marque(p.marque).validateur) || 'validation')); },
-  validPub: el => { const p = pubById(PID(el)); editPub(p.id, x => { x.statut = 'prog'; x.validePar = S.user.nom; x.valideLe = today(); }, `a validé « ${p.titre} »`, 'Validée et programmée'); },
+  validPub: el => { const p = pubById(PID(el)); const chk = fbCheck(p);
+    const valid = extra => editPub(p.id, x => { x.statut = 'prog'; x.validePar = S.user.nom; x.valideLe = today(); if (extra) x.fb = extra; }, `a validé « ${p.titre} »${extra ? ' et l\'a programmée sur Facebook' : ''}`, extra ? `Validée et programmée sur Facebook le ${fmtD(p.date)} à ${p.heure || '10:00'}` : 'Validée et programmée');
+    if (chk !== 'ok') { valid().then(() => { if (chk) setTimeout(() => toast(chk, true), 2700); }); return; }
+    if (!Meta.tok()) { if (confirm('Pour programmer aussi la publication sur Facebook, connectez-vous à Facebook. Se connecter maintenant ?\n(Annuler : validation sans Facebook)')) { Meta.login(); return; } valid(); return; }
+    if (!confirm(`Programmer aussi sur Facebook le ${fmtD(p.date)} à ${p.heure || '10:00'} ?${(p.medias || []).length ? '' : ' (sans image)'}\n(Annuler : validation sans Facebook)`)) { valid(); return; }
+    toast('Envoi à Facebook…');
+    fbSchedule(p).then(valid, e => { if (e && e.code === 'metalogin') render(); toast((e && e.msg) || 'Programmation Facebook impossible.', true); }); },
   refusePub: el => { const p = pubById(PID(el)); openForm({ title: 'Renvoyer pour correction', submit: 'Renvoyer', fields: [{ n: 't', l: 'Ce qu\'il faut revoir', t: 'textarea', rows: 4, req: 1, full: 1 }], onSubmit: v => editPub(p.id, x => { x.statut = 'revoir'; (x.comments = x.comments || []).push({ par: S.user.nom, q: new Date().toISOString(), t: 'À revoir : ' + v.t }); }, `a renvoyé « ${p.titre} » pour correction`, 'Renvoyée à la rédaction') }); },
   donePub: el => { const p = pubById(PID(el)); editPub(p.id, x => { x.statut = 'pub'; if (!x.date) x.date = today(); }, `a marqué « ${p.titre} » comme publiée`, 'Publiée : pensez à saisir les résultats dans quelques jours'); },
-  backPub: el => { const p = pubById(PID(el)); editPub(p.id, x => { x.statut = 'redac'; }, `a repassé « ${p.titre} » en rédaction`, 'Repassée en rédaction'); },
+  backPub: el => { const p = pubById(PID(el)); if (p.fb && p.fb.id && p.statut === 'prog' && !confirm('Cette publication est programmée sur Facebook. Elle va être retirée de Facebook si vous êtes connecté ; sinon supprimez-la dans Meta Business Suite. Continuer ?')) return; fbUnschedule(p).then(ok => editPub(p.id, x => { const was = x.statut; x.statut = 'redac'; if (was !== 'pub') delete x.fb; }, `a repassé « ${p.titre} » en rédaction`, p.fb && p.fb.id && !ok ? 'Repassée en rédaction : pensez à supprimer le post programmé dans Meta Business Suite' : 'Repassée en rédaction')); },
   resPub: el => { const p = pubById(PID(el)); const auto = Object.entries(p.stats || {}).map(([k, v]) => `${CANAUX[k][0]} : ${(+v.portee || 0).toLocaleString('fr-FR')} personnes, ${(+v.interactions || 0).toLocaleString('fr-FR')} interactions (récupéré le ${fmtD(v.maj)})`).join('<br>'); openForm({ title: 'Résultats de la publication', fields: [...(auto ? [{ n: 'a', t: 'info', html: `<p style="margin:0;font-size:13px"><b>Récupéré automatiquement</b><br>${auto}</p>` }] : []), { n: 'portee', l: auto ? 'Personnes touchées sur les autres canaux (TikTok, site…)' : 'Personnes touchées (couverture)', t: 'number' }, { n: 'interactions', l: 'Interactions (réactions, commentaires, partages, clics)', t: 'number' }, { n: 'x', t: 'info', html: '<p class="muted" style="margin:0;font-size:13px">Pour les canaux non reliés : chiffres à relever dans TikTok, LinkedIn ou sur le site, quelques jours après la publication.</p>' }], values: p.manuel || {}, onSubmit: v => editPub(p.id, x => { x.manuel = { portee: v.portee, interactions: v.interactions }; recalcPub(x); }, `a saisi les résultats de « ${p.titre} »`, 'Résultats enregistrés') }); },
-  delPub: el => { const p = pubById(PID(el)); if (confirm('Supprimer la publication « ' + p.titre + ' » ?')) act(async () => { await mutate(d => { d.publications = d.publications.filter(x => x.id !== p.id); }, `a supprimé la publication « ${p.titre} »`); go('#/publications'); }, 'Publication supprimée'); },
+  delPub: el => { const p = pubById(PID(el)); if (confirm('Supprimer la publication « ' + p.titre + ' » ?')) act(async () => { if (p.fb && p.fb.id && p.statut === 'prog' && !(await fbUnschedule(p))) toast('Pensez à supprimer aussi le post programmé dans Meta Business Suite.', true); await mutate(d => { d.publications = d.publications.filter(x => x.id !== p.id); }, `a supprimé la publication « ${p.titre} »`); go('#/publications'); }, 'Publication supprimée'); },
   pubCanaux: el => { const p = pubById(PID(el)); openForm({ title: 'Canaux de diffusion', fields: [{ n: 'canaux', l: 'Canaux', t: 'multi', o: canalOpts(), full: 1, req: 1 }], values: p, onSubmit: v => editPub(p.id, x => { x.canaux = v.canaux; x.textes = x.textes || {}; const src = Object.values(x.textes).find(t => t) || ''; v.canaux.forEach(k => { if (x.textes[k] == null) x.textes[k] = src; }); }, `a changé les canaux de « ${p.titre} »`) }); },
   editPubMeta: el => { const p = pubById(PID(el)); openForm({ title: 'Diffusion', fields: [{ n: 'marque', l: 'Marque', t: 'select', o: D().reglages.marques.map(m => [m.id, m.nom]) }, { n: 'redacteur', l: 'Rédaction', t: 'select', html: personOpts(p.redacteur, 'Non attribuée') }, { n: 'date', l: 'Date', t: 'date' }, { n: 'heure', l: 'Heure', t: 'time' }, { n: 'campagne', l: 'Campagne', t: 'select', html: campOpts(p.campagne) }, { n: 'cout', l: 'Coût (€), ex. publicité sponsorisée', t: 'number' }, ...((p.canaux || []).includes('facebook') ? [{ n: 'lfb', l: 'Lien du post Facebook (une fois publié)', t: 'url', full: 1 }] : []), ...((p.canaux || []).includes('instagram') ? [{ n: 'lig', l: 'Lien du post Instagram (une fois publié)', t: 'url', full: 1 }] : [])], values: Object.assign({}, p, { lfb: (p.liens || {}).facebook || '', lig: (p.liens || {}).instagram || '' }), onSubmit: v => editPub(p.id, x => { const { lfb, lig, ...rest } = v; Object.assign(x, rest); x.liens = x.liens || {}; if (lfb !== undefined) x.liens.facebook = lfb; if (lig !== undefined) x.liens.instagram = lig; }, `a modifié la diffusion de « ${p.titre} »`, 'Enregistré') }); },
   copyFrom: el => { const p = pubById(PID(el)), tab = curTab(p); const src = (p.canaux || []).filter(k => k !== tab && ((p.textes || {})[k] || '').trim()); if (!src.length) { toast('Aucun autre canal n\'a encore de texte.', true); return; } openForm({ title: 'Reprendre le texte d\'un autre canal', submit: 'Reprendre', fields: [{ n: 'src', l: 'Canal', t: 'select', o: src.map(k => [k, CANAUX[k][0]]) }], onSubmit: v => editPub(p.id, x => { x.textes[tab] = x.textes[v.src]; }) }); },
@@ -1338,6 +1429,8 @@ const A = {
   /* Budget */
   editBudget: () => { const y = S.filt.annee, b = (D().reglages.budgets || {})[y] || {}; openForm({ title: 'Budget prévisionnel ' + y, fields: D().reglages.postes.map(p => ({ n: p.id, l: p.nom + ' (€)', t: 'number' })), values: b, onSubmit: v => act(() => mutate(d => { d.reglages.budgets[y] = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, +x || 0])); }, `a saisi le budget prévisionnel ${y}`), 'Prévisionnel enregistré') }); },
   printBudget: () => printBudget(),
+  printBilan: () => printBilan(),
+  smet: el => { S.sel.smet = el.dataset.v; render(); },
   /* Paramètres */
   newPerson: () => personFormC(), editPerson: el => personFormC(person(PID(el))),
   refreshAcc: () => { S.acc = null; render(); },

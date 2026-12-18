@@ -762,3 +762,11 @@ textarea.titlein{resize:none;field-sizing:content;line-height:1.25;font-family:M
   .sme{justify-content:center;padding:6px 0}
 }
 @media (max-width:860px){.side{display:none}}
+
+.vbars.vcmp .pair{display:flex;align-items:flex-end;gap:2px;flex:1 1 auto;min-height:0;width:100%;justify-content:center}
+.vbars.vcmp .pair i{width:45%;max-width:16px;background:var(--navy);border-radius:4px 4px 0 0;min-height:2px}
+.vbars.vcmp .pair i.o{background:#B8BCE0}
+.vbars.vcmp .vb{gap:4px}
+.lg{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.tbl.bil td.n,.tbl.bil th.n{text-align:right;white-space:nowrap}
+.tbl.bil td:first-child{font-weight:600}
