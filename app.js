@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 16;
+const APP_VERSION = 17;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -1025,8 +1025,8 @@ const Meta = {
     const F = 'id,name,access_token,instagram_business_account{id,username}';
     const r = await this.g(`me/accounts?fields=${F}&limit=100`);
     let out = r.data || [];
-    if (!out.length) {
-      // Page rangée dans un portefeuille business : on la cherche par ce biais
+    {
+      // Pages rangées dans un portefeuille business (Les Solidaires, boutiques…) : on les ajoute aussi
       try { const b = await this.g(`me/businesses?fields=owned_pages.limit(100){${F}},client_pages.limit(100){${F}}&limit=50`); (b.data || []).forEach(x => ['owned_pages', 'client_pages'].forEach(k => ((x[k] || {}).data || []).forEach(p => { if (p.access_token && !out.some(o => o.id === p.id)) out.push(p); }))); } catch (e) { if (e.code === 'metalogin') throw e; }
     }
     return out;
