@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 10;
+const APP_VERSION = 11;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -259,12 +259,12 @@ const GraphStore = {
     return id;
   },
   async upload(sub, file) {
-    const dir = await this.ensurePath(sub);
-    const p = this.enc(file.name);
+    // Envoi par chemin : SharePoint crée lui-même les dossiers manquants
+    const p = sub.split('/').filter(Boolean).concat([file.name]).map(x => this.enc(x)).join('/');
     let it;
-    if (file.size < 4e6) it = await this.gf(`/drives/${this.driveId}/items/${dir}:/${p}:/content?@microsoft.graph.conflictBehavior=rename`, { method: 'PUT', body: file });
+    if (file.size < 4e6) it = await this.gf(`/drives/${this.driveId}/items/${this.rootId}:/${p}:/content?@microsoft.graph.conflictBehavior=rename`, { method: 'PUT', body: file });
     else {
-      const s = await this.gf(`/drives/${this.driveId}/items/${dir}:/${p}:/createUploadSession`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ item: { '@microsoft.graph.conflictBehavior': 'rename' } }) });
+      const s = await this.gf(`/drives/${this.driveId}/items/${this.rootId}:/${p}:/createUploadSession`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ item: { '@microsoft.graph.conflictBehavior': 'rename' } }) });
       const CH = 327680 * 16;
       for (let i = 0; i < file.size; i += CH) {
         const end = Math.min(i + CH, file.size);
@@ -273,6 +273,7 @@ const GraphStore = {
         else if (r.status !== 202) throw { code: r.status, msg: 'Envoi interrompu' };
       }
     }
+    if (!it || !it.id) throw { msg: 'Le fichier n\'a pas pu être enregistré dans SharePoint.' };
     return { itemId: it.id, name: it.name, webUrl: it.webUrl, size: it.size, mime: file.type };
   },
   async blob(m) { if (!m.itemId) return null; const r = await this.gf(`/drives/${this.driveId}/items/${m.itemId}/content`, { raw: true }); return r.blob(); },
@@ -354,6 +355,8 @@ function normalize(d) {
   d.reglages.marques.forEach(m => { if (!m.approbateurs) m.approbateurs = m.validateur ? [m.validateur] : []; delete m.validateur; if (!m.regle) m.regle = 'un'; });
   d.personnes.forEach(p => { if (p.role === 'demandeur') p.role = 'approbateur'; });
   const c = d.reglages.charte; ['logos', 'documents', 'couleurs', 'regles'].forEach(k => { if (!c[k]) c[k] = defCharte()[k]; });
+  const seen = new Set();
+  d.publications = d.publications.filter(p => { if (!p.importe) return true; const k = [p.date, p.heure, (p.canaux || []).slice().sort().join('+'), Object.values(p.textes || {}).join(' ').replace(/\s+/g, ' ').trim().slice(0, 120)].join('|'); if (seen.has(k)) return false; seen.add(k); return true; });
   d.publications.forEach(p => { if (!p.manuel && !p.stats && (p.portee || p.interactions)) p.manuel = { portee: p.portee || '', interactions: p.interactions || '', migre: true }; });
   return d;
 }
@@ -1036,7 +1039,8 @@ function recalcPub(p) {
 // Associe chaque post récupéré à une publication : lien déjà saisi, sinon même jour et texte proche
 function matchPosts(pubs, posts, canal) {
   const used = new Set(), out = [];
-  pubs.forEach(p => { if (canal !== 'facebook' || !p.fb || !p.fb.id) return; const po = posts.find(x => x.id === p.fb.id || x.id.split('_').pop() === String(p.fb.id).split('_').pop()); if (po) { used.add(po.id); out.push([p, po]); } });
+  pubs.forEach(p => { const pid = (p.postIds || {})[canal]; if (!pid) return; const po = posts.find(x => x.id === pid); if (po) { used.add(po.id); out.push([p, po]); } });
+  pubs.forEach(p => { if (out.some(o => o[0] === p) || canal !== 'facebook' || !p.fb || !p.fb.id) return; const po = posts.find(x => x.id === p.fb.id || x.id.split('_').pop() === String(p.fb.id).split('_').pop()); if (po) { used.add(po.id); out.push([p, po]); } });
   pubs.forEach(p => { if (out.some(o => o[0] === p)) return; const l = (p.liens || {})[canal]; if (!l) return; const po = posts.find(x => x.permalink && (x.permalink === l || l.includes(x.id.split('_').pop()) || x.permalink.includes(l.replace(/\/$/, '').split('/').pop()))); if (po) { used.add(po.id); out.push([p, po]); } });
   pubs.forEach(p => {
     if ((p.liens || {})[canal] || !p.date || out.some(o => o[0] === p)) return;
@@ -1070,10 +1074,10 @@ async function fetchPosts(page, days, quiet) {
   return { fb, ig };
 }
 async function postStats(po, token) {
-  if (po.canal === 'facebook') return { portee: await Meta.insight(po.id, ['post_impressions_unique', 'post_total_media_view_unique'], token), interactions: po.inter, lien: po.permalink, maj: today() };
+  if (po.canal === 'facebook') return { postId: po.id, portee: await Meta.insight(po.id, ['post_impressions_unique', 'post_total_media_view_unique'], token), interactions: po.inter, lien: po.permalink, maj: today() };
   const reach = await Meta.insight(po.id, ['reach', 'views'], token);
   const tot = await Meta.insight(po.id, ['total_interactions'], token);
-  return { portee: reach, interactions: tot != null ? tot : po.inter, lien: po.permalink, maj: today() };
+  return { postId: po.id, portee: reach, interactions: tot != null ? tot : po.inter, lien: po.permalink, maj: today() };
 }
 async function inBatches(items, fn, label) {
   const out = [];
@@ -1083,7 +1087,7 @@ async function inBatches(items, fn, label) {
   }
   return out;
 }
-const applyStats = (p, canal, s) => { p.stats = p.stats || {}; p.stats[canal] = { portee: s.portee == null ? ((p.stats[canal] || {}).portee || 0) : s.portee, interactions: s.interactions, maj: s.maj }; p.liens = p.liens || {}; p.liens[canal] = s.lien; if (p.manuel && p.manuel.migre) delete p.manuel; recalcPub(p); };
+const applyStats = (p, canal, s) => { p.stats = p.stats || {}; p.stats[canal] = { portee: s.portee == null ? ((p.stats[canal] || {}).portee || 0) : s.portee, interactions: s.interactions, maj: s.maj }; p.liens = p.liens || {}; p.liens[canal] = s.lien; if (s.postId) { p.postIds = p.postIds || {}; p.postIds[canal] = s.postId; } if (p.manuel && p.manuel.migre) delete p.manuel; recalcPub(p); };
 async function metaSync(quiet) {
   const page = await metaPage();
   const { fb, ig } = await fetchPosts(page, 400, quiet);
@@ -1102,10 +1106,13 @@ async function metaImport(years = 1) {
   const { fb, ig } = await fetchPosts(page, 366 * years);
   const pubs = D().publications;
   const known = new Set();
-  pubs.forEach(p => Object.values(p.liens || {}).forEach(l => known.add(l)));
-  matchPosts(pubs.filter(p => (p.canaux || []).includes('facebook')), fb, 'facebook').forEach(([, po]) => known.add(po.permalink));
-  matchPosts(pubs.filter(p => (p.canaux || []).includes('instagram')), ig, 'instagram').forEach(([, po]) => known.add(po.permalink));
-  const nf = fb.filter(x => !known.has(x.permalink)), ni = ig.filter(x => !known.has(x.permalink));
+  const hm = iso => { const t = new Date(iso); return `${pad(t.getHours())}:${pad(t.getMinutes())}`; };
+  const clean = t => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  const isKnown = po => pubs.some(p => (p.postIds || {})[po.canal] === po.id || (p.liens || {})[po.canal] === po.permalink || (p.importe && (p.canaux || []).includes(po.canal) && p.date === localDay(po.date) && p.heure === hm(po.date) && clean((p.textes || {})[po.canal]) === clean(po.text)));
+  fb.concat(ig).forEach(po => { if (isKnown(po)) known.add(po.id); });
+  matchPosts(pubs.filter(p => (p.canaux || []).includes('facebook')), fb, 'facebook').forEach(([, po]) => known.add(po.id));
+  matchPosts(pubs.filter(p => (p.canaux || []).includes('instagram')), ig, 'instagram').forEach(([, po]) => known.add(po.id));
+  const nf = fb.filter(x => !known.has(x.id)), ni = ig.filter(x => !known.has(x.id));
   if (!nf.length && !ni.length) return { n: 0 };
   const stats = new Map();
   (await inBatches(nf.concat(ni), async po => [po.id, await postStats(po, page.access_token)], 'Import')).forEach(([id, s]) => stats.set(id, s));
