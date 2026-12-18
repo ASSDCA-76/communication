@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 15;
+const APP_VERSION = 16;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -201,7 +201,7 @@ const GraphStore = {
   async init() {
     this.app = new msal.PublicClientApplication({
       auth: { clientId: CFG.clientId, authority: 'https://login.microsoftonline.com/' + (CFG.tenantId || 'organizations'), redirectUri: location.origin + location.pathname.replace(/index\.html$/, '') },
-      cache: { cacheLocation: 'localStorage' }
+      cache: { cacheLocation: 'sessionStorage' }
     });
     await this.app.initialize();
     const res = await this.app.handleRedirectPromise();
@@ -215,7 +215,7 @@ const GraphStore = {
     return { nom: me.displayName, email: (me.mail || me.userPrincipalName || '').toLowerCase() };
   },
   login() { return this.app.loginRedirect({ scopes: SCOPES }); },
-  logout() { return this.app.logoutRedirect({ account: this.account }); },
+  logout() { try { sessionStorage.removeItem('assdca_com_meta'); localStorage.removeItem('assdca_com_meta'); } catch (e) { /* rien */ } return this.app.logoutRedirect({ account: this.account }); },
   enc(p) { return p.split('/').map(x => encodeURIComponent(x).replace(/'/g, '%27')).join('/'); },
   async resolveFolder() {
     const url = (CFG.dossierUrl || '').trim();
@@ -355,7 +355,7 @@ function blank() {
   return {
     version: 1,
     reglages: { marques: DEF_MARQUES.map(([id, nom, couleur, fond, ton]) => ({ id, nom, couleur, fond, ton, approbateurs: [], regle: 'un' })), postes: DEF_POSTES.map(([id, nom, desc]) => ({ id, nom, desc })), budgets: {}, charte: defCharte() },
-    personnes: [], demandesAcces: [], publications: [], demandes: [], medias: [], campagnes: [], contacts: [], communiques: [], retombees: [], newsletters: [], depenses: [], historique: []
+    personnes: [], demandesAcces: [], publications: [], medias: [], campagnes: [], contacts: [], communiques: [], retombees: [], newsletters: [], depenses: [], historique: []
   };
 }
 function normalize(d) {
@@ -369,6 +369,7 @@ function normalize(d) {
   d.reglages.marques.forEach(m => { if (!m.approbateurs) m.approbateurs = m.validateur ? [m.validateur] : []; delete m.validateur; if (!m.regle) m.regle = 'un'; });
   d.personnes.forEach(p => { if (p.role === 'demandeur') p.role = 'approbateur'; });
   const c = d.reglages.charte; ['logos', 'documents', 'couleurs', 'regles'].forEach(k => { if (!c[k]) c[k] = defCharte()[k]; });
+  delete d.demandes;
   const seen = new Set();
   d.publications = d.publications.filter(p => { if (!p.importe) return true; const k = [p.date, p.heure, (p.canaux || []).slice().sort().join('+'), Object.values(p.textes || {}).join(' ').replace(/\s+/g, ' ').trim().slice(0, 120)].join('|'); if (seen.has(k)) return false; seen.add(k); return true; });
   d.publications.forEach(p => { if (!p.manuel && !p.stats && (p.portee || p.interactions)) p.manuel = { portee: p.portee || '', interactions: p.interactions || '', migre: true }; });
@@ -822,7 +823,6 @@ function yearData(y) {
     y, ps, ok: covered(y), n: ps.length, portee, inter, eng: portee ? inter * 100 / portee : null,
     presse: rts.length, communiques: d.communiques.filter(c => (c.date || '').startsWith(y)).length,
     nl: nls.filter(n => n.statut === 'pub' || n.dateEnvoi).length, nlOuv: nlo.length ? sum(nlo, n => +n.ouverture || 0) / nlo.length : null,
-    demandes: d.demandes.filter(x => (x.creeLe || '').startsWith(y)).length, livrees: d.demandes.filter(x => x.statut === 'livree' && (x.livreeLe || x.creeLe || '').startsWith(y)).length,
     campagnes: d.campagnes.filter(c => (c.debut || '').startsWith(y)).length,
     prev: bd.prev, real: bd.real, cpp: portee && bd.real ? bd.real * 1000 / portee : null,
     mois: MOIS.map((m, i) => { const k = `${y}-${pad(i + 1)}`; const a = ps.filter(p => monthKey(p.date) === k); return { n: a.length, portee: sum(a, p => +p.portee || 0), inter: sum(a, p => +p.interactions || 0) }; }),
@@ -991,7 +991,7 @@ const META_KEY = 'assdca_com_meta';
 const appUrl = () => location.origin + location.pathname.replace(/index\.html$/, '');
 const Meta = {
   on: () => !!CFG.metaAppId,
-  tok() { try { const t = JSON.parse(localStorage.getItem(META_KEY)); return t && t.exp > Date.now() + 60000 ? t.token : null; } catch (e) { return null; } },
+  tok() { try { const t = JSON.parse(sessionStorage.getItem(META_KEY)); return t && t.exp > Date.now() + 60000 ? t.token : null; } catch (e) { return null; } },
   login() {
     sessionStorage.setItem('assdca_com_meta_back', location.hash || '#/parametres');
     const st = 'meta' + uid();
@@ -1006,13 +1006,13 @@ const Meta = {
     const st = q.get('state') || '';
     if (!st.startsWith('meta')) return false;
     const ok = st === sessionStorage.getItem('assdca_com_meta_state');
-    if (ok && q.get('access_token')) localStorage.setItem(META_KEY, JSON.stringify({ token: q.get('access_token'), exp: Date.now() + (+q.get('expires_in') || 3600) * 1000 }));
+    if (ok && q.get('access_token')) sessionStorage.setItem(META_KEY, JSON.stringify({ token: q.get('access_token'), exp: Date.now() + (+q.get('expires_in') || 3600) * 1000 }));
     S.metaMsg = !ok ? 'Connexion Facebook refusée : réessayez.' : q.get('error') ? 'Connexion Facebook annulée.' : '';
     S.metaJust = ok && !!q.get('access_token');
     history.replaceState(null, '', location.pathname + location.search + (sessionStorage.getItem('assdca_com_meta_back') || '#/parametres'));
     return true;
   },
-  logout() { localStorage.removeItem(META_KEY); },
+  logout() { sessionStorage.removeItem(META_KEY); try { localStorage.removeItem(META_KEY); } catch (e) { /* rien */ } },
   async g(path, token) {
     const t = token || this.tok();
     if (!t) throw { code: 'metalogin', msg: 'Connexion Facebook expirée : reconnectez-vous.' };
@@ -1438,8 +1438,9 @@ function printDoc(title, body) {
   h1{font-family:Montserrat,Arial,sans-serif;color:#1C1C68;font-size:16pt;margin:0 0 12px}h2{font-family:Montserrat,Arial,sans-serif;color:#1C1C68;font-size:12.5pt;margin:20px 0 8px}.note{font-size:9pt;color:#475467;margin-top:8px}table{page-break-inside:avoid}p{line-height:1.55;margin:0 0 10px}table{border-collapse:collapse;width:100%;font-size:10pt}th,td{border-bottom:1px solid #E4E7EC;padding:6px 8px;text-align:left}th{background:#F1F4F4}td.n,th.n{text-align:right}tr.t td{font-weight:700;border-top:2px solid #1C1C68}
   .ft{margin-top:26px;font-size:7.5pt;color:#475467;text-align:center;border-top:1px solid #E4E7EC;padding-top:5px}
   </style></head><body><div class="eh"><img src="${logo}" alt=""><div><b>Association de Sauvetage et de Secourisme Dieppe Côte d'Albâtre</b><span>8 rue Léon Rogé, 76200 Dieppe · Secourir, Aider, Protéger</span></div></div>${body}
-  <div class="ft">ASSDCA, association loi 1901 · SIRET 792 667 743 00035 · Agrément sécurité civile n° 76D-2014-03-ADSC</div><script>window.onload=()=>setTimeout(()=>window.print(),300)<\/script></body></html>`);
+  <div class="ft">ASSDCA, association loi 1901 · SIRET 792 667 743 00035 · Agrément sécurité civile n° 76D-2014-03-ADSC</div></body></html>`);
   w.document.close();
+  setTimeout(() => { try { w.focus(); w.print(); } catch (e) { /* l'utilisateur imprime lui-même */ } }, 600);
 }
 function printBudget() {
   const y = S.filt.annee, bd = budgetYear(y);
@@ -1727,8 +1728,9 @@ function pendingScreen(ok) {
   document.getElementById('lo').onclick = () => store.logout();
 }
 function fatal(msg, detail) {
-  document.getElementById('app').innerHTML = `<div class="login"><div class="box"><div class="a"><img src="logo.png" alt="Logo ASSDCA"><h1 style="font-size:24px">Connexion au dossier impossible</h1><p class="muted" style="font-size:15px">${esc(msg)}</p>${detail ? `<p style="font-size:12.5px;color:#475467;background:#F2F4F7;border-radius:10px;padding:10px 12px;text-align:left;word-break:break-word;margin:0">${esc(detail)}</p>` : ''}<button class="btn p" onclick="location.reload()">Réessayer</button><span class="muted" style="font-size:11px">version ${APP_VERSION}</span>${DEMO ? '' : '<button class="btn" id="lo">Se déconnecter</button>'}</div></div></div>`;
+  document.getElementById('app').innerHTML = `<div class="login"><div class="box"><div class="a"><img src="logo.png" alt="Logo ASSDCA"><h1 style="font-size:24px">Connexion au dossier impossible</h1><p class="muted" style="font-size:15px">${esc(msg)}</p>${detail ? `<p style="font-size:12.5px;color:#475467;background:#F2F4F7;border-radius:10px;padding:10px 12px;text-align:left;word-break:break-word;margin:0">${esc(detail)}</p>` : ''}<button class="btn p" id="retry">Réessayer</button><span class="muted" style="font-size:11px">version ${APP_VERSION}</span>${DEMO ? '' : '<button class="btn" id="lo">Se déconnecter</button>'}</div></div></div>`;
   const lo = document.getElementById('lo'); if (lo) lo.onclick = () => store.logout();
+  const rt = document.getElementById('retry'); if (rt) rt.onclick = () => location.reload();
 }
 
 /* ---------- Démarrage ---------- */
