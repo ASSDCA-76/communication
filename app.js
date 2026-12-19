@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 22;
+const APP_VERSION = 23;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -155,6 +155,7 @@ const DemoStore = {
     return { itemId: 'd' + uid(), name: file.name, webUrl: url, thumb: url, size: file.size, mime: file.type };
   },
   async thumb(m) { return m.thumb || ''; },
+  async listProjets() { return [{ id: 'demo1', nom: '2026-001 Ecole de secourisme' }, { id: 'demo2', nom: '2026-002 Ressourcerie d\'Envermeu' }]; },
   async sendMail(to) { DemoStore.sent = (DemoStore.sent || []).concat([to]); },
   async blob(m) { if (!m.webUrl || !m.webUrl.startsWith('data:')) return null; return (await fetch(m.webUrl)).blob(); },
   async remove() { /* rien en démonstration */ },
@@ -288,6 +289,8 @@ const GraphStore = {
     return { itemId: it.id, name: it.name, webUrl: it.webUrl, size: it.size, mime: file.type };
   },
   async blob(m) { if (!m.itemId) return null; const r = await this.gf(`/drives/${this.driveId}/items/${m.itemId}/content`, { raw: true }); return r.blob(); },
+  // Projets du suivi des projets (même bibliothèque SharePoint) : un dossier par projet
+  async listProjets() { if (!CFG.projetsDossier) return []; const r = await this.gf(`/drives/${this.driveId}/root:/${this.enc(CFG.projetsDossier)}:/children?$select=id,name,folder&$top=999`); return (r.value || []).filter(x => x.folder).map(x => ({ id: x.id, nom: x.name })).sort((a, b) => a.nom.localeCompare(b.nom, 'fr')); },
   async thumb(m) {
     if (!m.itemId) return '';
     const r = await this.gf(`/drives/${this.driveId}/items/${m.itemId}/thumbnails/0/medium`, { nullOn404: true });
@@ -366,6 +369,8 @@ function normalize(d) {
   const mt = d.reglages.meta; if (mt && mt.pageId && !mt.pages) { mt.pages = [{ pageId: mt.pageId, pageName: mt.pageName, marque: 'assdca', igId: mt.igId || '', igUser: mt.igUser || '' }]; delete mt.pageId; delete mt.pageName; delete mt.igId; delete mt.igUser; }
   if (!d.reglages.comptes) d.reglages.comptes = [{ id: 'site_assdca', canal: 'site', nom: 'assdca.fr', marque: 'assdca' }, { id: 'site_solidaires', canal: 'site', nom: 'les-solidaires.org', marque: 'solidaires' }, { id: 'site_geosecours', canal: 'site', nom: 'geosecours.fr', marque: 'geosecours' }];
   if (!d.reglages.mscAjoutee) { if (!d.reglages.marques.some(m => m.id === 'msc' || /^msc$/i.test(m.nom))) d.reglages.marques.splice(1, 0, { id: 'msc', nom: 'MSC', couleur: '#6941C6', fond: '#F0EBFC', ton: 'À définir.', approbateurs: [], regle: 'un' }); d.reglages.mscAjoutee = true; }
+  const DEFMOD = { assdca: { texte: '', hashtags: '#Dieppe #CôteDAlbâtre #Secourisme #Bénévolat', infos: 'ASSDCA · Secourir, Aider, Protéger · assdca.fr' }, solidaires: { texte: '', hashtags: '#Dieppe #LesSolidaires #SecondeMain #ESS', infos: 'L\'Écosse Solidaire · 8 rue Léon Rogé, Dieppe\nLes Trouvailles de Valentin · 15 rue Valentin Feldman, Dieppe\nHoraires : à compléter' }, cadets: { texte: '', hashtags: '#Dieppe #Secourisme #Jeunesse #LesCadetsDeLASSDCA', infos: 'Les Cadets de l\'ASSDCA · Ensemble aujourd\'hui, s\'engager demain' }, geosecours: { texte: '', hashtags: '#Geosecours #Secourisme', infos: 'geosecours.fr' } };
+  d.reglages.marques.forEach(m => { if (!m.modele) m.modele = DEFMOD[m.id] || { texte: '', hashtags: '', infos: '' }; });
   d.reglages.marques.forEach(m => { if (!m.approbateurs) m.approbateurs = m.validateur ? [m.validateur] : []; delete m.validateur; if (!m.regle) m.regle = 'un'; });
   d.personnes.forEach(p => { if (p.role === 'demandeur') p.role = 'approbateur'; });
   const c = d.reglages.charte; ['logos', 'documents', 'couleurs', 'regles'].forEach(k => { if (!c[k]) c[k] = defCharte()[k]; });
@@ -578,11 +583,12 @@ function vHome() {
   const portee = mois.reduce((a, p) => a + (Number(p.portee) || 0), 0);
   const y = S.filt.annee, bud = budgetYear(y);
   const lateP = d.publications.filter(late);
+  const prog = d.publications.filter(p => p.statut === 'prog' && p.date >= today() && p.date <= addDays(today(), 6));
   const days7 = [...Array(7)].map((_, i) => addDays(today(), i));
-  const week = days7.map(dt => { const ps = d.publications.filter(p => p.date === dt); return `<div class="wd"><span class="wdh">${JOURS[parseD(dt).getDay()].slice(0, 3)}. ${parseD(dt).getDate()}</span>${ps.map(p => `<a class="wev" data-a="openPub" data-id="${p.id}" style="--c:${marque(p.marque).couleur}"><span class="cns">${(p.canaux || []).slice(0, 3).map(c => cchip(c, 16)).join('')}</span><span>${esc(p.titre)}</span></a>`).join('') || '<span class="muted" style="font-size:12px">—</span>'}</div>`; }).join('');
+  const week = days7.map(dt => { const ps = d.publications.filter(p => p.date === dt); return `<div class="wd${dt === today() ? ' td' : ''}"><span class="wdh">${JOURS[parseD(dt).getDay()].slice(0, 3)}. ${parseD(dt).getDate()}</span>${ps.map(p => `<a class="wev" data-a="openPub" data-id="${p.id}" style="--c:${marque(p.marque).couleur}"><span class="cns">${(p.canaux || []).slice(0, 3).map(c => cchip(c, 16)).join('')}</span><span>${esc(p.titre)}</span></a>`).join('') || '<span class="muted" style="font-size:12px">—</span>'}</div>`; }).join('');
   return shell(`
   <div class="pagehd"><div><h1>Bonjour ${esc(prenom)}</h1><p>${esc(fmtLong(today()))}</p></div>${com ? `<button class="btn p" data-a="newPub">${ic('plus', 16)}Nouvelle publication</button>` : ''}</div>
-  <div class="kpis">${kpi(mois.length, 'publications parues ce mois', '')}${kpi(portee ? portee.toLocaleString('fr-FR') : '—', 'personnes touchées ce mois', portee ? 'd\'après les résultats saisis' : 'résultats à saisir', '#1C1C68', '#475467')}${kpi(aval.length, com ? 'publications à valider par vous' : 'publications à approuver', aval.length ? 'en attente de votre approbation' : 'rien en attente', aval.length ? '#B54708' : '#1C1C68', aval.length ? '#B54708' : '#067647')}${!com ? '' : kpi(bud.prev ? Math.round((bud.real + bud.eng) * 100 / bud.prev) + ' %' : '—', 'du budget ' + y + ' consommé', bud.prev ? eur(bud.prev - bud.real - bud.eng) + ' disponibles' : 'budget à saisir', '#1C1C68', bud.prev - bud.real - bud.eng < 0 ? '#B42318' : '#067647')}</div>
+  <div class="kpis">${kpi(mois.length, 'publications parues ce mois', prog.length ? prog.length + ' programmée' + (prog.length > 1 ? 's' : '') + ' cette semaine' : '', '#1C1C68', '#475467', ['#2E5BBA', 'send'])}${kpi(portee ? portee.toLocaleString('fr-FR') : '—', 'personnes touchées ce mois', portee ? '' : 'résultats à récupérer', '#1C1C68', '#475467', ['#0E9384', 'users'])}${kpi(aval.length, com ? 'à valider par vous' : 'à approuver par vous', aval.length ? 'en attente de votre approbation' : 'rien en attente', '#1C1C68', aval.length ? '#B54708' : '#067647', ['#E8590C', 'check'])}${!com ? '' : kpi(bud.prev ? eur(bud.prev - bud.real - bud.eng) : '—', 'de budget ' + y + ' disponible', bud.prev ? `<span class="kbar"><i style="width:${Math.min(100, Math.round((bud.real + bud.eng) * 100 / bud.prev))}%"></i></span>${Math.round((bud.real + bud.eng) * 100 / bud.prev)} % consommé` : 'budget à saisir', '#1C1C68', bud.prev - bud.real - bud.eng < 0 ? '#B42318' : '#475467', ['#7A5AF8', 'euro'])}</div>
   <div class="hgrid3">
     <section class="card">${hd(com ? 'À valider' : 'À approuver', aval.length, '#B54708')}${aval.slice(0, 3).map(p => pubCard(p, `<button class="btn p sm" data-a="validPub" data-id="${p.id}">Approuver</button><button class="btn sm" data-a="openPub" data-id="${p.id}">Ouvrir</button>`)).join('') || '<p class="muted hempty">Rien à approuver.</p>'}${aval.length > 3 ? '<a href="#/publications" class="more">Tout voir</a>' : ''}</section>
     <section class="card">${hd('En préparation', encours.length, null, '<a href="#/publications" class="more">Publications</a>')}${encours.slice(0, 5).map(p => `<a class="row rowlink" data-a="openPub" data-id="${p.id}"><span class="t"><b>${esc(p.titre)}</b><small>${esc(marque(p.marque).nom)}${p.date ? ' · pour le ' + fmtDs(p.date) : ''}</small></span>${pst(p.statut)}</a>`).join('') || '<p class="muted hempty">Rien en préparation.</p>'}</section>
@@ -743,7 +749,7 @@ function vCampagne() {
   const cur = et.findIndex(e => e.debut <= today() && (!e.fin || e.fin >= today()));
   const fr = et.length ? `<div class="frise">${et.map((e, i) => `<div class="fz ${e.fin && e.fin < today() ? 'done' : i === cur ? 'cur' : 'todo'}"><i></i><b>${esc(e.nom)}</b><small>${fmtDs(e.debut)}${e.fin ? ' → ' + fmtDs(e.fin) : ''}</small></div>`).join('')}</div>` : '';
   return shell(`
-  <section class="card"><div class="hd" style="align-items:flex-start"><div style="display:flex;flex-direction:column;gap:6px;flex:1;min-width:0"><div class="chips">${mchip(c.marque)}</div><h1 style="font-size:24px;text-transform:uppercase">${esc(c.nom)}</h1><p class="muted" style="margin:0;font-size:13.5px">${c.debut ? fmtD(c.debut) : ''}${c.fin ? ' → ' + fmtD(c.fin) : ''}${c.public ? ' · public : ' + esc(c.public) : ''}${c.message ? ' · « ' + esc(c.message) + ' »' : ''}</p></div>${c.fin && c.fin >= today() ? `<div class="count"><b>J-${days(today(), c.fin)}</b><span>fin le ${fmtD(c.fin)}</span></div>` : ''}</div>${fr}<div class="chips"><button class="btn sm" data-a="editCampagne" data-id="${c.id}">${ic('edit', 14)}Modifier</button><button class="btn sm" data-a="newPub" data-camp="${c.id}">${ic('plus', 14)}Publication</button></div></section>
+  <section class="card"><div class="hd" style="align-items:flex-start"><div style="display:flex;flex-direction:column;gap:6px;flex:1;min-width:0"><div class="chips">${mchip(c.marque)}</div><h1 style="font-size:24px;text-transform:uppercase">${esc(c.nom)}</h1><p class="muted" style="margin:0;font-size:13.5px">${c.debut ? fmtD(c.debut) : ''}${c.fin ? ' → ' + fmtD(c.fin) : ''}${c.public ? ' · public : ' + esc(c.public) : ''}${c.message ? ' · « ' + esc(c.message) + ' »' : ''}</p>${c.projet ? `<p style="margin:0;font-size:13.5px">${ic('flag', 14)} Projet lié : <a href="${esc((CFG.suiviUrl || '') + '#/projet/' + encodeURIComponent(c.projet.id))}" target="_blank" rel="noopener"><b>${esc(c.projet.nom)}</b></a></p>` : ''}</div>${c.fin && c.fin >= today() ? `<div class="count"><b>J-${days(today(), c.fin)}</b><span>fin le ${fmtD(c.fin)}</span></div>` : ''}</div>${fr}<div class="chips"><button class="btn sm" data-a="editCampagne" data-id="${c.id}">${ic('edit', 14)}Modifier</button><button class="btn sm" data-a="newPub" data-camp="${c.id}">${ic('plus', 14)}Publication</button></div></section>
   <div class="cgrid">
     <section class="card">${hd('Publications', ps.length)}${ps.map(p => `<a class="row rowlink" data-a="openPub" data-id="${p.id}">${dateBox(p.date)}<span class="cns">${(p.canaux || []).map(k => cchip(k, 20)).join('')}</span><span class="t"><b>${esc(p.titre)}</b></span>${pst(p.statut)}</a>`).join('') || '<p class="muted hempty">Aucune publication rattachée.</p>'}</section>
     <section class="card">${hd('Objectifs', null, null, `<button class="btn sm" data-a="objCampagne" data-id="${c.id}">${ic('edit', 14)}</button>`)}${(c.objectifs || []).map(o => { const pc = o.cible ? Math.round((+o.actuel || 0) * 100 / o.cible) : 0; return `<div class="obj"><div class="hd2"><span>${esc(o.libelle)}</span><b>${+o.actuel || 0} / ${+o.cible || 0}</b></div>${bar(pc, pc >= 100 ? '#067647' : '#1C1C68')}</div>`; }).join('') || '<p class="muted hempty">Aucun objectif chiffré.</p>'}</section>
@@ -901,6 +907,79 @@ function monthChart(cur, old, y, y0, met) {
   </div>
   <div class="lc-leg"><span><i class="ln"></i>${y}</span>${old ? `<span><i class="ln dash"></i>${y0}</span>` : ''}<span class="muted">Survolez un mois pour le détail.</span></div>`;
 }
+/* Abonnés par Page : dernier relevé, évolution sur 30 jours et depuis janvier */
+function followersCard() {
+  const F = statF(), ab = ((D().reglages.meta || {}).abonnes || []);
+  if (!ab.length) return '';
+  const cs = allComptes().filter(c => c.meta && (!F.marque || c.marque === F.marque) && (!F.canal || c.canal === F.canal) && (!F.compte || c.id === F.compte.id));
+  const rows = cs.map(c => {
+    const pts = ab.filter(a => a.id === c.id); if (!pts.length) return '';
+    const last = pts[pts.length - 1];
+    const at = d => { const p = pts.filter(a => a.date <= d); return p.length ? p[p.length - 1].n : null; };
+    const d30 = at(addDays(today(), -30)), dj = at(today().slice(0, 4) + '-01-01') ?? pts[0].n;
+    const sp = pts.filter(a => a.date >= addDays(today(), -180));
+    const lo = Math.min(...sp.map(a => a.n)), hi = Math.max(...sp.map(a => a.n));
+    const spark = sp.length > 1 ? `<svg viewBox="0 0 100 28" preserveAspectRatio="none" class="spk" aria-hidden="true"><polyline points="${sp.map((a, i) => `${(i * 100 / (sp.length - 1)).toFixed(1)},${(26 - (hi > lo ? (a.n - lo) * 24 / (hi - lo) : 12)).toFixed(1)}`).join(' ')}" fill="none" stroke="${CANAUX[c.canal][2]}" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>` : '<span class="muted" style="font-size:12px">historique à venir</span>';
+    const dv = (a, b) => b == null || b === a ? '<span class="muted">—</span>' : `<b style="color:${a > b ? '#067647' : '#B42318'}">${a > b ? '+' : ''}${nf(a - b)}</b>`;
+    return `<tr><td>${cchip(c.canal, 18)} ${esc(c.nom)}<br><small class="muted">${esc(marque(c.marque).nom)}</small></td><td><b>${nf(last.n)}</b></td><td>${dv(last.n, d30)}</td><td>${dv(last.n, dj)}</td><td class="hide-m">${spark}</td></tr>`;
+  }).join('');
+  if (!rows) return '';
+  return `<section class="card">${hd('Abonnés par Page')}<div class="tblw"><table class="tbl"><thead><tr><th>Page ou compte</th><th>Abonnés</th><th>30 derniers jours</th><th>Depuis janvier</th><th class="hide-m">6 derniers mois</th></tr></thead><tbody>${rows}</tbody></table></div><p class="muted" style="margin:0;font-size:12.5px">Relevé à chaque « Récupérer Facebook et Instagram ». Facebook fournit aussi l'historique de ses Pages sur 90 jours ; pour Instagram, l'historique se construit à partir du premier relevé.</p></section>`;
+}
+/* Meilleurs moments pour publier : interactions moyennes par jour et par créneau */
+const SLOTS = [['Matin', 6, 11], ['Midi', 11, 14], ['Après-midi', 14, 18], ['Soir', 18, 24]];
+function bestTimesCard() {
+  const F = statF();
+  const ps = D().publications.filter(p => p.statut === 'pub' && p.heure && p.date && p.date >= addDays(today(), -730) && statKeep(p) && (p.interactions || (p.stats && Object.keys(p.stats).length)));
+  if (ps.length < 8) return '';
+  const days = [1, 2, 3, 4, 5, 6, 0];
+  const cell = {}; ps.forEach(p => { const h = +p.heure.slice(0, 2); const sl = SLOTS.findIndex(([, a, b]) => h >= a && h < b); if (sl < 0) return; const k = parseD(p.date).getDay() + '_' + sl; (cell[k] = cell[k] || []).push(statVal(p, 'interactions')); });
+  const avg = a => a.reduce((x, y) => x + y, 0) / a.length;
+  const vals = Object.values(cell).filter(a => a.length >= 2).map(avg); const mx = Math.max(1, ...vals);
+  let best = null; Object.entries(cell).forEach(([k, a]) => { if (a.length >= 3 && (!best || avg(a) > best.v)) best = { k, v: avg(a), n: a.length }; });
+  const jour = i => JOURS[i].charAt(0).toUpperCase() + JOURS[i].slice(1);
+  const grid = `<div class="bt"><span></span>${SLOTS.map(s => `<span class="bth">${s[0]}<small>${s[1]} h – ${s[2] === 24 ? 'minuit' : s[2] + ' h'}</small></span>`).join('')}${days.map(d => `<span class="btd">${jour(d).slice(0, 3)}.</span>${SLOTS.map((s, i) => { const a = cell[d + '_' + i] || []; const v = a.length ? avg(a) : 0; const t = a.length >= 2 ? v / mx : 0; return `<span class="btc${best && best.k === d + '_' + i ? ' best' : ''}${t > 0.55 ? ' dk' : ''}" style="--t:${t.toFixed(2)}" title="${jour(d)} ${s[0].toLowerCase()} : ${a.length ? nf(v) + ' interactions en moyenne sur ' + a.length + ' publication' + (a.length > 1 ? 's' : '') : 'aucune publication'}">${a.length >= 2 ? nf(v) : a.length ? '·' : ''}</span>`; }).join('')}`).join('')}</div>`;
+  const [bd, bs] = best ? best.k.split('_').map(Number) : [];
+  return `<section class="card">${hd('Meilleurs moments pour publier')}${best ? `<p style="margin:0;font-size:14px">C'est le <b>${jour(bd).toLowerCase()} ${SLOTS[bs][0].toLowerCase()}</b> que vos publications${F.actif ? ' (' + esc(statLabel()) + ')' : ''} suscitent le plus de réactions : <b>${nf(best.v)} interactions</b> en moyenne, sur ${best.n} publications.</p>` : ''}${grid}<p class="muted" style="margin:0;font-size:12.5px">Interactions moyennes par publication sur les deux dernières années, selon le jour et l'heure de diffusion. Les cases plus foncées marchent mieux ; une case n'est colorée qu'à partir de 2 publications.</p></section>`;
+}
+/* Rapport mensuel : le mois écoulé comparé au mois précédent, à envoyer au bureau */
+function rapportData(mk) {
+  const d = D(), prevMk = (() => { const [y, m] = mk.split('-').map(Number); const t = new Date(y, m - 2, 1); return `${t.getFullYear()}-${pad(t.getMonth() + 1)}`; })();
+  const pubs = k => d.publications.filter(p => p.statut === 'pub' && monthKey(p.date) === k);
+  const cur = pubs(mk), prev = pubs(prevMk);
+  const tot = (a, f) => sum(a, p => +p[f] || 0);
+  const y = mk.slice(0, 4), bd = budgetYear(y);
+  const next = d.publications.filter(p => ['prog', 'valid'].includes(p.statut) && p.date >= today()).sort((a, b) => (a.date + (a.heure || '')).localeCompare(b.date + (b.heure || ''))).slice(0, 8);
+  return { mk, prevMk, n: cur.length, n0: prev.length, portee: tot(cur, 'portee'), portee0: tot(prev, 'portee'), inter: tot(cur, 'interactions'), inter0: tot(prev, 'interactions'),
+    marques: d.reglages.marques.map(m => [m.nom, cur.filter(p => p.marque === m.id).length]).filter(x => x[1]),
+    top: cur.slice().sort((a, b) => (+b.interactions || 0) - (+a.interactions || 0)).filter(p => p.interactions).slice(0, 3),
+    budget: bd, next, presse: d.retombees.filter(r => monthKey(r.date) === mk).length };
+}
+function rapportHtml(mk) {
+  const r = rapportData(mk), [yy, mm] = mk.split('-').map(Number), nomMois = MOIS_L[mm - 1] + ' ' + yy;
+  const ev = (a, b) => { if (!b) return ''; const e = Math.round((a - b) * 100 / b); return ` <span style="color:${e >= 0 ? '#067647' : '#B42318'};font-size:12px">${e > 0 ? '+' : ''}${e} %</span>`; };
+  const box = (v, l, c) => `<td style="padding:12px;border-radius:10px;background:#F7F8FC;border-top:4px solid ${c};width:33%"><div style="font-size:22px;font-weight:800;color:#101828">${v}</div><div style="font-size:12.5px;color:#475467">${l}</div></td>`;
+  const url = appUrl();
+  return `<div style="font-family:Arial,Helvetica,sans-serif;max-width:640px;color:#101828"><div style="background:#1C1C68;color:#fff;padding:16px 20px;border-radius:10px 10px 0 0"><div style="font-size:18px;font-weight:bold">Communication ASSDCA · rapport de ${nomMois}</div><div style="font-size:12.5px;color:#C9CBE6">Secourir, Aider, Protéger</div></div><div style="border:1px solid #E4E7EC;border-top:0;padding:18px 20px;border-radius:0 0 10px 10px">
+  <table style="width:100%;border-collapse:separate;border-spacing:8px 0;margin:0 -8px 14px"><tr>${box(r.n + ev(r.n, r.n0), 'publications parues', '#2E5BBA')}${box(nf(r.portee) + ev(r.portee, r.portee0), 'personnes touchées', '#0E9384')}${box(nf(r.inter) + ev(r.inter, r.inter0), 'interactions', '#7A5AF8')}</tr></table>
+  <p style="margin:0 0 6px;font-size:12px;color:#475467">Évolutions par rapport à ${MOIS_L[+r.prevMk.slice(5) - 1]}.${r.presse ? ` ${r.presse} retombée${r.presse > 1 ? 's' : ''} presse ce mois-ci.` : ''}</p>
+  ${r.marques.length ? `<p style="margin:12px 0 4px;font-weight:bold;color:#1C1C68">Par marque</p><p style="margin:0;font-size:14px">${r.marques.map(([n, k]) => `${esc(n)} : ${k}`).join(' · ')}</p>` : ''}
+  ${r.top.length ? `<p style="margin:14px 0 4px;font-weight:bold;color:#1C1C68">Publications les plus engageantes</p>${r.top.map(p => `<p style="margin:0 0 4px;font-size:14px">${fmtD(p.date)} · ${esc(p.titre)} · <b>${nf(+p.interactions)} interactions</b></p>`).join('')}` : ''}
+  ${r.budget.prev ? `<p style="margin:14px 0 4px;font-weight:bold;color:#1C1C68">Budget ${yy}</p><p style="margin:0;font-size:14px">${eur(r.budget.real + r.budget.eng)} engagés ou réalisés sur ${eur(r.budget.prev)} (${Math.round((r.budget.real + r.budget.eng) * 100 / r.budget.prev)} %).</p>` : ''}
+  ${r.next.length ? `<p style="margin:14px 0 4px;font-weight:bold;color:#1C1C68">À venir</p>${r.next.map(p => `<p style="margin:0 0 4px;font-size:14px">${fmtD(p.date)}${p.heure ? ' à ' + p.heure : ''} · ${esc(p.titre)} · ${esc(marque(p.marque).nom)}${p.statut === 'valid' ? ' <i style="color:#B54708">(en attente d\'approbation)</i>' : ''}</p>`).join('')}` : ''}
+  <p style="margin:18px 0 0"><a href="${url}#/stats" style="display:inline-block;background:#1C1C68;color:#fff;text-decoration:none;padding:11px 18px;border-radius:8px;font-weight:bold;font-size:14px">Voir les statistiques</a></p></div></div>`;
+}
+const prevMonth = () => { const t = new Date(); t.setDate(1); t.setMonth(t.getMonth() - 1); return `${t.getFullYear()}-${pad(t.getMonth() + 1)}`; };
+function autoCard() {
+  const a = D().reglages.auto || {}, adm = isAdmin();
+  const dest = (a.destinataires || []);
+  return `<section class="card">${hd('Rappels et rapport mensuel')}
+    <label class="cbrow"><input type="checkbox" class="check" data-auto="rappels" ${a.rappels !== false ? 'checked' : ''} ${adm ? '' : 'disabled'}>Rappels chaque matin : approbation en attente depuis plus de 48 h, diffusion prévue le lendemain</label>
+    <label class="cbrow"><input type="checkbox" class="check" data-auto="rapport" ${a.rapport !== false ? 'checked' : ''} ${adm ? '' : 'disabled'}>Rapport mensuel envoyé le 1er du mois</label>
+    <div class="kv"><span>Destinataires du rapport</span><b>${dest.length ? dest.map(esc).join(', ') : 'à choisir'}</b></div>
+    <div class="chips">${adm ? `<button class="btn sm" data-a="editDest">${ic('edit', 14)}Destinataires</button>` : ''}<button class="btn sm" data-a="previewRapport">${ic('eye', 14)}Voir le rapport de ${MOIS_L[+prevMonth().slice(5) - 1]}</button>${adm && dest.length ? `<button class="btn sm p" data-a="sendRapport">${ic('send', 14)}L'envoyer maintenant</button>` : ''}</div>
+    <p class="muted" style="margin:0;font-size:12.5px">Les envois automatiques partent chaque matin de la messagerie du président, même si personne n'ouvre l'application.</p></section>`;
+}
 function vStats() {
   const y = S.filt.annee, y0 = String(+y - 1);
   const cur = yearData(y), old = yearData(y0);
@@ -922,6 +1001,7 @@ function vStats() {
   ${!cmpOk && old.n + cur.n ? `<div class="notice">${ic('alert', 18)}<span>${old.ok ? `${y} est incomplète dans l'application` : `${y0} est incomplète dans l'application (publications enregistrées à partir du ${fmtD(dataStart())})`} : les évolutions ne sont pas calculées. ${metaLinked() ? '<button class="btn sm" data-a="metaImport">Importer l\'historique sur 2 ou 3 ans</button>' : 'Importez l\'historique Facebook et Instagram pour comparer les années.'}</span></div>` : ''}
   <section class="card">${hd(cmpOk ? `Mois par mois : ${y} et ${y0}` : `Mois par mois : ${y}`, null, null, `<div class="seg" style="min-width:300px">${[['n', 'Publications'], ['portee', 'Personnes'], ['inter', 'Interactions']].map(([a, l]) => `<button class="${met === a ? 'on' : ''}" data-a="smet" data-v="${a}">${l}</button>`).join('')}</div>`)}
     ${monthChart(cur.mois.map(m => m[met]), cmpOk ? old.mois.map(m => m[met]) : null, y, y0, met)}</section>
+  <div class="cgrid">${bestTimesCard()}${followersCard()}</div>
   <section class="card">${hd('Bilan annuel comparé', null, null, `<span class="muted" style="font-size:12.5px">${cols.length > 1 ? cols.length + ' années' : 'les années précédentes apparaîtront ici'}</span>`)}<div class="tblw">${bilanTable(cols, true)}</div>${coverNote(cols) ? `<p class="muted" style="margin:0;font-size:12.5px">${coverNote(cols)}</p>` : ''}</section>
   <div class="cgrid">
     <section class="card">${hd('Par canal en ' + y)}${cur.canaux.length ? `<div class="tblw"><table class="tbl"><thead><tr><th>Canal</th><th>Publ.</th><th>Personnes</th><th>Interactions</th><th>vs ${y0}</th></tr></thead><tbody>${cur.canaux.map(x => { const o = old.canaux.find(c => c.k === x.k); return `<tr><td>${cchip(x.k, 18)} ${CANAUX[x.k][0]}</td><td>${x.n}</td><td><div class="cbar"><i style="width:${Math.max(4, x.r * 100 / Math.max(1, ...cur.canaux.map(z => z.r)))}%;background:${CANAUX[x.k][2]}"></i><span>${x.r ? nf(x.r) : '—'}</span></div></td><td>${x.i ? nf(x.i) : '—'}</td><td>${!cmpOk ? '—' : o ? evoTxt(x.r || x.n, o.r || o.n) || '—' : '<span class="muted">nouveau</span>'}</td></tr>`; }).join('')}</tbody></table></div>` : '<p class="muted hempty">Aucune publication parue cette année.</p>'}</section>
@@ -996,6 +1076,7 @@ function vCharte() {
     <section class="card">${hd('Documents de la charte', c.documents.length || null, null, com ? `<button class="btn sm" data-a="newCharteDoc">${ic('upload', 14)}Ajouter</button>` : '')}${c.documents.map(x => `<div class="row">${ic('file', 18)}<span class="t"><b>${esc(x.nom)}</b><small>${esc(x.name)} · ajouté le ${fmtD(x.date)}</small></span>${x.webUrl ? `<a class="btn sm" href="${esc(x.webUrl)}" ${x.webUrl.startsWith('data:') ? `download="${esc(x.name)}"` : 'target="_blank" rel="noopener"'}>Ouvrir</a>` : ''}${com ? `<button class="btn sm d" data-a="delCharteDoc" data-id="${x.id}" aria-label="Supprimer">✕</button>` : ''}</div>`).join('') || '<p class="muted hempty">Déposez ici la charte graphique complète (PDF), les modèles d\'affiche, le papier à en-tête…</p>'}</section>
     <section class="card">${hd('Marques et tons', null, null, com ? `<div class="chips"><button class="btn sm" data-a="newMarque">${ic('plus', 14)}Marque</button>${edit('editMarques')}</div>` : '')}${mq.map(m => `<div class="row"><span class="cic" style="background:${m.couleur}">${esc(initials(m.nom))}</span><span class="t"><b>${esc(m.nom)}</b><small>${esc(m.ton || '')}</small></span><span class="muted" style="font-size:12px">${esc(m.couleur)}</span></div>`).join('')}</section>
     <section class="card">${hd('Règles', null, null, edit('editRegles'))}<ul class="rules">${c.regles.map(r => `<li>${esc(r)}</li>`).join('')}</ul></section>
+    <section class="card">${hd('Modèles de publication par marque')}${mq.map(m => { const mo = m.modele || {}; return `<div class="row"><span class="cic" style="background:${m.couleur}">${esc(initials(m.nom))}</span><span class="t"><b>${esc(m.nom)}</b><small>${esc([mo.infos, mo.hashtags].filter(Boolean).join(' · ').replace(/\n/g, ' · ') || 'aucun modèle')}</small></span>${com ? `<button class="btn sm" data-a="editModele" data-id="${m.id}" aria-label="Modifier">${ic('edit', 14)}</button>` : ''}</div>`; }).join('')}<p class="muted" style="margin:0;font-size:12.5px">Le modèle remplit automatiquement le texte des nouvelles publications de la marque.</p></section>
     <section class="card">${hd('Gabarits de texte')}${Object.entries(GABARITS).map(([k, [l, t]]) => `<div class="row"><span class="t"><b>${esc(l)}</b><small>${esc(t.split('\n')[0])}</small></span>${com ? `<button class="btn sm" data-a="newPub" data-gab="${k}">Utiliser</button>` : ''}</div>`).join('')}</section>
   </div>`, '<b>Charte</b>');
 }
@@ -1016,6 +1097,7 @@ function vParametres() {
     <section class="card">${hd('Approbation par marque')}${d.reglages.marques.map(m => `<div class="row"><span class="cic" style="background:${m.couleur}">${esc(initials(m.nom))}</span><span class="t"><b>${esc(m.nom)}</b><small>${approvers(m).length ? esc(approvers(m).map(pname).join(', ')) + (approvers(m).length > 1 ? (m.regle === 'tous' ? ' · tous doivent approuver' : ' · un seul suffit') : '') : 'Pas d\'approbateur désigné : le service communication approuve'}</small></span>${adm ? `<button class="btn sm" data-a="editApprob" data-id="${m.id}">${ic('edit', 14)}</button>` : ''}</div>`).join('')}<label class="cbrow"><input type="checkbox" class="check" data-notif="1" ${D().reglages.notifMail !== false ? 'checked' : ''} ${adm ? '' : 'disabled'}>Prévenir par e-mail : les approbateurs quand une publication est soumise, le rédacteur quand elle est approuvée ou renvoyée</label><p class="muted" style="margin:0;font-size:12.5px">Une publication soumise ne part qu'une fois approuvée selon la règle de sa marque. Les e-mails partent de la messagerie de la personne qui fait l'action ; Microsoft lui demande son autorisation la première fois.</p></section>
     ${adm ? `<section class="card">${hd('Accès au dossier SharePoint', acc ? acc.length : null, null, `<button class="btn sm" data-a="refreshAcc">${ic('refresh', 14)}</button>`)}${!acc ? '<p class="muted hempty">Chargement…</p>' : acc.map(a => `<div class="row">${av(a.nom, 28)}<span class="t"><b>${esc(a.nom)}</b><small>${esc(a.email || (a.type === 'group' ? 'groupe' : a.type === 'link' ? 'lien de partage' : ''))}</small></span><span class="muted" style="font-size:12.5px">${a.roles.includes('owner') ? 'Propriétaire' : a.roles.includes('write') ? 'Modification' : 'Lecture'}</span></div>`).join('')}<p class="muted" style="margin:0;font-size:12.5px">Ajouter une personne lui ouvre automatiquement le dossier en modification. Les demandeurs doivent aussi pouvoir écrire pour déposer leurs demandes.</p></section>` : ''}
     ${metaCard()}
+    ${isCom() ? autoCard() : ''}
     <section class="card">${hd('Comptes de publication', allComptes().length, null, adm ? `<button class="btn sm" data-a="editComptes">${ic('edit', 14)}Autres comptes</button>` : '')}${allComptes().map(c => `<div class="row">${cchip(c.canal, 22)}<span class="t"><b>${esc(c.nom)}</b><small>${CANAUX[c.canal][0]} · ${esc(marque(c.marque).nom)}${c.meta ? ' · relié à Meta' : ''}</small></span></div>`).join('') || '<p class="muted hempty">Aucun compte.</p>'}<p class="muted" style="margin:0;font-size:12.5px">Ce sont les choix proposés dans « Où publier » sur chaque publication. Ajoutez ici TikTok, LinkedIn ou d'autres sites.</p></section>
     <section class="card">${hd('Postes budgétaires', d.reglages.postes.length, null, adm ? `<button class="btn sm" data-a="editPostes">${ic('edit', 14)}</button>` : '')}${d.reglages.postes.map(p => `<div class="kv"><span>${esc(p.nom)}</span><b class="muted" style="font-weight:400">${esc(p.desc || '')}</b></div>`).join('')}</section>
     <section class="card">${hd('Application')}${[['Version', APP_VERSION], ['Stockage', DEMO ? 'ce navigateur (démonstration)' : 'SharePoint · ' + DATA_FILE], ['Dernières modifications', d.historique.slice(0, 1).map(h => esc(h.par) + ' ' + esc(h.action) + ', le ' + new Date(h.q).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })).join('') || '—']].map(([a, b]) => `<div class="kv"><span>${a}</span><b>${b}</b></div>`).join('')}
@@ -1171,14 +1253,31 @@ async function inBatches(items, fn, label) {
   return out;
 }
 const applyStats = (p, canal, s) => { p.stats = p.stats || {}; p.stats[canal] = { portee: s.portee == null ? ((p.stats[canal] || {}).portee || 0) : s.portee, interactions: s.interactions, maj: s.maj }; p.liens = p.liens || {}; p.liens[canal] = s.lien; if (s.postId) { p.postIds = p.postIds || {}; p.postIds[canal] = s.postId; } if (p.manuel && p.manuel.migre) delete p.manuel; recalcPub(p); };
+// Abonnés de chaque Page et compte Instagram : un relevé par jour, et l'historique Facebook des 90 derniers jours quand Meta le fournit
+async function followersSnapshot(pages) {
+  const out = [];
+  for (const pg of pages) {
+    try { const r = await Meta.g(`${pg.id}?fields=followers_count,fan_count`, pg.access_token); const n = r.followers_count != null ? r.followers_count : r.fan_count; if (n != null) out.push({ id: 'fb_' + pg.id, date: today(), n }); } catch (e) { if (e.code === 'metalogin') throw e; }
+    try {
+      const since = Math.floor((Date.now() - 90 * 864e5) / 1000);
+      const r = await Meta.g(`${pg.id}/insights?metric=page_follows&period=day&since=${since}&until=${Math.floor(Date.now() / 1000)}`, pg.access_token);
+      ((r.data && r.data[0] && r.data[0].values) || []).forEach(v => { if (v.value != null && v.end_time) out.push({ id: 'fb_' + pg.id, date: localDay(v.end_time), n: +v.value, hist: 1 }); });
+    } catch (e) { if (e.code === 'metalogin') throw e; }
+    if (pg.instagram_business_account) { try { const r = await Meta.g(`${pg.instagram_business_account.id}?fields=followers_count`, pg.access_token); if (r.followers_count != null) out.push({ id: 'ig_' + pg.instagram_business_account.id, date: today(), n: r.followers_count }); } catch (e) { if (e.code === 'metalogin') throw e; } }
+  }
+  return out;
+}
+const mergeFollowers = (d, snaps) => { const m = d.reglages.meta; const list = (m.abonnes || []).filter(a => !snaps.some(s => s.id === a.id && s.date === a.date)); m.abonnes = list.concat(snaps.map(({ id, date, n }) => ({ id, date, n }))).sort((a, b) => a.date.localeCompare(b.date)).slice(-4000); };
 async function metaSync(quiet) {
-  const { fb, ig } = await fetchAll(400, quiet);
+  const { fb, ig, pages } = await fetchAll(400, quiet);
+  let snaps = []; try { snaps = await followersSnapshot(pages); } catch (e) { if (e.code === 'metalogin') throw e; }
   const pubs = D().publications.filter(p => p.statut === 'pub' || (p.statut === 'prog' && p.fb && p.fb.id && p.date <= today()));
   const pairs = matchAll(pubs, fb, ig);
   const res = await inBatches(pairs, async ([p, po]) => [p.id, po, await postStats(po, po.page.access_token)], 'Statistiques');
   await mutate(d => {
     res.forEach(([id, po, s]) => { const p = d.publications.find(x => x.id === id); if (p) { applyStats(p, po.canal, s); if (p.statut === 'prog') p.statut = 'pub'; } });
     d.reglages.meta = Object.assign({}, d.reglages.meta, { derniere: new Date().toISOString(), par: S.user.nom });
+    mergeFollowers(d, snaps);
   }, `a récupéré les statistiques Facebook et Instagram (${res.length} publication${res.length > 1 ? 's' : ''})`);
   return res.length;
 }
@@ -1310,6 +1409,8 @@ function metaCard() {
 
 
 /* ---------- Formulaires ---------- */
+// Modèle de la marque : texte d'accroche, informations pratiques, hashtags
+const modeleTexte = mq => { const m = (marque(mq) || {}).modele || {}; return [m.texte, m.infos, m.hashtags].filter(x => (x || '').trim()).join('\n\n'); };
 const canalOpts = () => Object.entries(CANAUX).map(([k, v]) => [k, v[0]]);
 /* Comptes de publication : Pages et comptes Instagram reliés, sites et autres comptes saisis */
 function allComptes() {
@@ -1340,7 +1441,7 @@ function pubForm(preset = {}) {
     { n: 'campagne', l: 'Campagne', t: 'select', html: campOpts(preset.campagne) }
   ], values: Object.assign({ marque: 'assdca', statut: 'redac', cibles: defCibles(preset.marque || 'assdca') }, preset), after: f => { const mq = f.querySelector('[name=marque]'), cb = f.querySelector('[name=cibles]'); if (mq && cb) mq.addEventListener('change', () => { const d = defCibles(mq.value); [...cb.options].forEach(o => { if (o.value.startsWith('c:')) { const c = compteById(o.value.slice(2)); if (c && (c.canal === 'facebook' || c.canal === 'instagram')) o.selected = d.includes(o.value) || (o.selected && c.marque === mq.value); } }); }); }, onSubmit: v => { v.canaux = canauxOf(v.cibles);
     const id = uid();
-    const texte = preset.gab ? GABARITS[preset.gab][1] : '';
+    const texte = preset.gab ? GABARITS[preset.gab][1] : modeleTexte(v.marque);
     act(async () => { await mutate(d => { d.publications.push({ id, titre: v.titre, marque: v.marque, statut: v.statut, canaux: v.canaux, cibles: v.cibles, date: v.date, heure: v.heure, redacteur: v.redacteur, campagne: v.campagne, textes: Object.fromEntries(v.canaux.map(k => [k, texte])), medias: preset.media ? [preset.media] : [], checklist: {}, comments: [], creeLe: today(), creePar: S.user.nom }); }, `a créé la publication « ${v.titre} »`); go('#/publication/' + id); }, 'Publication créée');
   } });
 }
@@ -1389,18 +1490,20 @@ function campagneForm(c) {
   const et = (c && c.etapes) || [];
   const ef = [];
   for (let i = 0; i < 4; i++) ef.push({ n: 'e' + i + 'n', l: 'Étape ' + (i + 1), ph: ['Teasing', 'Lancement', 'Relances', 'Bilan'][i] }, { n: 'e' + i + 'd', l: 'du', t: 'date' }, { n: 'e' + i + 'f', l: 'au', t: 'date' });
-  const vals = c ? Object.assign({}, c) : { marque: 'assdca' };
+  const vals = c ? Object.assign({}, c, { projet: c.projet ? c.projet.id : '' }) : { marque: 'assdca' };
   et.forEach((e, i) => { vals['e' + i + 'n'] = e.nom; vals['e' + i + 'd'] = e.debut; vals['e' + i + 'f'] = e.fin; });
   openForm({ title: c ? 'Modifier la campagne' : 'Nouvelle campagne', fields: [
     { n: 'nom', l: 'Nom', req: 1, full: 1, ph: 'ex. Recrutement des bénévoles 2027' },
     { n: 'marque', l: 'Marque', t: 'select', o: D().reglages.marques.map(m => [m.id, m.nom]) }, { n: 'budget', l: 'Budget prévisionnel (€)', t: 'number' },
+    ...((S.projets || []).length ? [{ n: 'projet', l: 'Projet lié (suivi des projets)', t: 'select', o: [['', 'Aucun'], ...S.projets.map(p => [p.id, p.nom])], full: 1 }] : []),
     { n: 'debut', l: 'Début', t: 'date', req: 1 }, { n: 'fin', l: 'Fin', t: 'date' },
     { n: 'public', l: 'Public visé', full: 1 }, { n: 'message', l: 'Message clé', full: 1 }, ...ef
   ], values: vals,
   onDelete: c ? () => act(async () => { await mutate(d => { d.campagnes = d.campagnes.filter(x => x.id !== c.id); d.publications.forEach(p => { if (p.campagne === c.id) p.campagne = ''; }); }, `a supprimé la campagne « ${c.nom} »`); go('#/campagnes'); }, 'Campagne supprimée') : null,
   onSubmit: v => {
     const etapes = [0, 1, 2, 3].filter(i => v['e' + i + 'n']).map(i => ({ nom: v['e' + i + 'n'], debut: v['e' + i + 'd'], fin: v['e' + i + 'f'] }));
-    const rec = { nom: v.nom, marque: v.marque, budget: +v.budget || 0, debut: v.debut, fin: v.fin, public: v.public, message: v.message, etapes };
+    const pj = (S.projets || []).find(p => p.id === v.projet);
+    const rec = { nom: v.nom, marque: v.marque, budget: +v.budget || 0, debut: v.debut, fin: v.fin, public: v.public, message: v.message, etapes, projet: pj ? { id: pj.id, nom: pj.nom } : (c && c.projet && v.projet === undefined ? c.projet : null) };
     const id = c ? c.id : uid();
     act(async () => { await mutate(d => { if (c) Object.assign(d.campagnes.find(x => x.id === id), rec); else d.campagnes.push(Object.assign({ id, objectifs: [], kit: [] }, rec)); }, `a ${c ? 'modifié' : 'créé'} la campagne « ${v.nom} »`); go('#/campagne/' + id); }, 'Campagne enregistrée');
   } });
@@ -1580,7 +1683,7 @@ const A = {
   pubCanaux: el => { const p = pubById(PID(el)); openForm({ title: 'Où publier', fields: [{ n: 'cibles', l: 'Pages, comptes et supports (Ctrl ou appui long pour en choisir plusieurs)', t: 'multi', o: cibleOpts(), full: 1, req: 1 }], values: { cibles: pubCibles(p) }, onSubmit: v => editPub(p.id, x => { x.cibles = v.cibles; x.canaux = canauxOf(v.cibles); x.textes = x.textes || {}; const src = Object.values(x.textes).find(t => t) || ''; x.canaux.forEach(k => { if (x.textes[k] == null) x.textes[k] = src; }); }, `a changé la diffusion de « ${p.titre} »`) }); },
   editPubMeta: el => { const p = pubById(PID(el)); openForm({ title: 'Diffusion', fields: [{ n: 'marque', l: 'Marque', t: 'select', o: D().reglages.marques.map(m => [m.id, m.nom]) }, { n: 'redacteur', l: 'Rédaction', t: 'select', html: personOpts(p.redacteur, 'Non attribuée') }, { n: 'date', l: 'Date', t: 'date' }, { n: 'heure', l: 'Heure', t: 'time' }, { n: 'campagne', l: 'Campagne', t: 'select', html: campOpts(p.campagne) }, { n: 'cout', l: 'Coût (€), ex. publicité sponsorisée', t: 'number' }, ...((p.canaux || []).includes('facebook') ? [{ n: 'lfb', l: 'Lien du post Facebook (une fois publié)', t: 'url', full: 1 }] : []), ...((p.canaux || []).includes('instagram') ? [{ n: 'lig', l: 'Lien du post Instagram (une fois publié)', t: 'url', full: 1 }] : [])], values: Object.assign({}, p, { lfb: (p.liens || {}).facebook || '', lig: (p.liens || {}).instagram || '' }), onSubmit: v => editPub(p.id, x => { const { lfb, lig, ...rest } = v; Object.assign(x, rest); x.liens = x.liens || {}; if (lfb !== undefined) x.liens.facebook = lfb; if (lig !== undefined) x.liens.instagram = lig; }, `a modifié la diffusion de « ${p.titre} »`, 'Enregistré') }); },
   copyFrom: el => { const p = pubById(PID(el)), tab = curTab(p); const src = (p.canaux || []).filter(k => k !== tab && ((p.textes || {})[k] || '').trim()); if (!src.length) { toast('Aucun autre canal n\'a encore de texte.', true); return; } openForm({ title: 'Reprendre le texte d\'un autre canal', submit: 'Reprendre', fields: [{ n: 'src', l: 'Canal', t: 'select', o: src.map(k => [k, CANAUX[k][0]]) }], onSubmit: v => editPub(p.id, x => { x.textes[tab] = x.textes[v.src]; }) }); },
-  gabarit: el => { const p = pubById(PID(el)), tab = curTab(p); openForm({ title: 'Partir d\'un gabarit', submit: 'Utiliser', fields: [{ n: 'g', l: 'Gabarit', t: 'select', o: Object.entries(GABARITS).map(([k, v]) => [k, v[0]]) }, { n: 'x', t: 'info', html: '<p class="muted" style="margin:0;font-size:13px">Le texte actuel de ce canal sera remplacé.</p>' }], onSubmit: v => editPub(p.id, x => { x.textes[tab] = GABARITS[v.g][1]; }) }); },
+  gabarit: el => { const p = pubById(PID(el)), tab = curTab(p); openForm({ title: 'Partir d\'un gabarit', submit: 'Utiliser', fields: [{ n: 'g', l: 'Gabarit', t: 'select', o: [['__marque', 'Modèle ' + marque(p.marque).nom], ...Object.entries(GABARITS).map(([k, v]) => [k, v[0]])] }, { n: 'x', t: 'info', html: '<p class="muted" style="margin:0;font-size:13px">Le texte actuel de ce canal sera remplacé.</p>' }], onSubmit: v => editPub(p.id, x => { x.textes[tab] = v.g === '__marque' ? modeleTexte(x.marque) : GABARITS[v.g][1]; }) }); },
   copyText: el => { const p = pubById(PID(el)); copy((p.textes || {})[curTab(p)] || '', 'Texte copié : collez-le dans ' + CANAUX[curTab(p)][0]); },
   addComment: el => { const i = document.getElementById('cmt'); const t = i && i.value.trim(); if (!t) return; editPub(PID(el), x => { (x.comments = x.comments || []).push({ par: S.user.nom, q: new Date().toISOString(), t }); }, 'a commenté une publication'); },
   pickMedia: el => { const p = pubById(PID(el)); if (!D().medias.length) { toast('La médiathèque est vide : utilisez « Déposer un fichier ».', true); return; } openForm({ title: 'Médias de la publication', fields: [{ n: 'medias', l: 'Médiathèque', t: 'multi', o: D().medias.slice().sort((a, b) => (b.date || '').localeCompare(a.date || '')).map(m => [m.id, (m.titre || m.name) + ' · ' + marque(m.marque).nom + (m.droits !== 'ok' ? ' (droits à vérifier)' : '')]), full: 1 }], values: p, onSubmit: v => editPub(p.id, x => { x.medias = v.medias; }, `a choisi les médias de « ${p.titre} »`) }); },
@@ -1626,6 +1729,10 @@ const A = {
   delCharteDoc: el => { const x = D().reglages.charte.documents.find(y => y.id === PID(el)); if (confirm('Retirer « ' + x.nom + ' » de la charte ?')) act(async () => { try { await store.remove(x.itemId); } catch (e) { /* déjà supprimé */ } await mutate(d => { d.reglages.charte.documents = d.reglages.charte.documents.filter(y => y.id !== x.id); }, `a retiré « ${x.nom} » de la charte`); }, 'Document retiré'); },
   editCouleurs: () => openForm({ title: 'Couleurs de la charte', fields: [{ n: 'c', l: 'Une couleur par ligne : Nom : #code', t: 'textarea', rows: 8, full: 1 }], values: { c: D().reglages.charte.couleurs.map(x => x.nom + ' : ' + x.hex).join('\n') }, onSubmit: v => { const cs = v.c.split('\n').map(l => l.trim()).filter(Boolean).map(l => { const m = l.match(/^(.*?)[\s:]*(#[0-9a-fA-F]{3,8})\s*$/); return m ? { nom: m[1].trim() || m[2], hex: m[2].toUpperCase() } : null; }); if (cs.some(x => !x)) { toast('Chaque ligne doit finir par un code couleur, par exemple : Bleu ASSDCA : #1C1C68', true); return; } act(() => mutate(d => { d.reglages.charte.couleurs = cs; }, 'a modifié les couleurs de la charte'), 'Couleurs enregistrées'); } }),
   editPolices: () => openForm({ title: 'Typographies', fields: [{ n: 'titres', l: 'Police des titres' }, { n: 'textes', l: 'Police des textes' }], values: D().reglages.charte, onSubmit: v => act(() => mutate(d => { d.reglages.charte.titres = v.titres; d.reglages.charte.textes = v.textes; }, 'a modifié les typographies'), 'Typographies enregistrées') }),
+  editModele: el => { const m = marque(el.dataset.id); const mo = m.modele || {}; openForm({ title: 'Modèle · ' + m.nom, fields: [{ n: 'texte', l: 'Texte de départ (accroche, phrase habituelle)', t: 'textarea', rows: 3, full: 1 }, { n: 'infos', l: 'Informations pratiques (adresses, horaires, site)', t: 'textarea', rows: 4, full: 1 }, { n: 'hashtags', l: 'Hashtags', full: 1, ph: '#Dieppe …' }, { n: 'x', t: 'info', html: '<p class="muted" style="margin:0;font-size:13px">Ce modèle remplit automatiquement le texte des nouvelles publications de la marque.</p>' }], values: mo, onSubmit: v => act(() => mutate(d => { d.reglages.marques.find(x => x.id === m.id).modele = { texte: v.texte, infos: v.infos, hashtags: v.hashtags }; }, `a modifié le modèle de ${m.nom}`), 'Modèle enregistré') }); },
+  editDest: () => { const ppl = D().personnes.filter(p => p.email); const cur = (D().reglages.auto || {}).destinataires || []; openForm({ title: 'Destinataires du rapport mensuel', fields: [{ n: 'p', l: 'Personnes de l\'application', t: 'multi', o: ppl.map(p => [p.email.toLowerCase(), p.nom]), full: 1 }, { n: 'e', l: 'Autres adresses (une par ligne), par exemple les membres du bureau', t: 'textarea', rows: 3, full: 1 }], values: { p: cur.filter(e => ppl.some(p => p.email.toLowerCase() === e)), e: cur.filter(e => !ppl.some(p => p.email.toLowerCase() === e)).join('\n') }, onSubmit: v => { const ex = v.e.split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean); const bad = ex.filter(x => !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(x)); if (bad.length) { toast('Adresse non valide : ' + bad[0], true); return; } act(() => mutate(d => { d.reglages.auto = Object.assign({}, d.reglages.auto, { destinataires: [...new Set(v.p.concat(ex))] }); }, 'a modifié les destinataires du rapport mensuel'), 'Destinataires enregistrés'); } }); },
+  previewRapport: () => openForm({ title: 'Rapport de ' + MOIS_L[+prevMonth().slice(5) - 1], submit: 'Fermer', fields: [{ n: 'x', t: 'info', html: `<div class="rprev">${rapportHtml(prevMonth())}</div>` }], onSubmit: () => {} }),
+  sendRapport: () => { const dest = (D().reglages.auto || {}).destinataires || []; if (!confirm(`Envoyer le rapport de ${MOIS_L[+prevMonth().slice(5) - 1]} à ${dest.length} destinataire${dest.length > 1 ? 's' : ''} ?`)) return; act(async () => { await store.sendMail(dest, 'Communication ASSDCA · rapport de ' + MOIS_L[+prevMonth().slice(5) - 1], rapportHtml(prevMonth())); }, 'Rapport envoyé'); },
   editRegles: () => openForm({ title: 'Règles de communication', fields: [{ n: 'r', l: 'Une règle par ligne', t: 'textarea', rows: 10, full: 1 }], values: { r: D().reglages.charte.regles.join('\n') }, onSubmit: v => act(() => mutate(d => { d.reglages.charte.regles = v.r.split('\n').map(l => l.trim()).filter(Boolean); }, 'a modifié les règles de communication'), 'Règles enregistrées') }),
   newMarque: () => openForm({ title: 'Nouvelle marque', submit: 'Ajouter', fields: [{ n: 'nom', l: 'Nom', req: 1, full: 1, ph: 'ex. MSC' }, { n: 'couleur', l: 'Couleur', t: 'color' }, { n: 'ton', l: 'Ton', full: 1, ph: 'ex. Sobre, factuel' }], values: { couleur: '#344054' }, onSubmit: v => { const id = slug(v.nom).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || uid(); if (D().reglages.marques.some(m => m.id === id)) { toast('Cette marque existe déjà.', true); return; } act(() => mutate(d => { d.reglages.marques.push({ id, nom: v.nom, couleur: v.couleur, fond: v.couleur + '1A', ton: v.ton, approbateurs: [], regle: 'un' }); }, `a ajouté la marque ${v.nom}`), 'Marque ajoutée'); } }),
   editMarques: () => { const mq = D().reglages.marques; const f = []; const vals = {}; mq.forEach(m => { f.push({ n: 'n_' + m.id, l: 'Nom', req: 1 }, { n: 'c_' + m.id, l: 'Couleur', t: 'color' }, { n: 't_' + m.id, l: 'Ton', full: 1 }); vals['n_' + m.id] = m.nom; vals['c_' + m.id] = m.couleur; vals['t_' + m.id] = m.ton; }); const used = id => D().publications.some(p => p.marque === id) || D().medias.some(x => x.marque === id) || D().reglages.charte.logos.some(x => x.marque === id) || D().campagnes.some(x => x.marque === id); const free = mq.filter(m => !used(m.id)); if (free.length) f.push({ n: 'del', l: 'Retirer des marques (seulement celles qui ne servent nulle part)', t: 'multi', o: free.map(m => [m.id, m.nom]), full: 1 }); openForm({ title: 'Marques et tons', fields: f, values: vals, onSubmit: v => act(() => mutate(d => { d.reglages.marques.forEach(m => { m.nom = v['n_' + m.id] || m.nom; m.couleur = v['c_' + m.id] || m.couleur; m.ton = v['t_' + m.id]; }); if (v.del && v.del.length) d.reglages.marques = d.reglages.marques.filter(m => !v.del.includes(m.id)); }, 'a modifié les marques et leurs tons'), 'Marques enregistrées') }); },
@@ -1714,6 +1821,7 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const el = e.target, id = S.route.id;
   if (el.classList.contains('fsel') && el.dataset.f) { S.filt[el.dataset.f] = el.value; if (el.dataset.f === 'smq' || el.dataset.f === 'scan') { const c = S.filt.scpt && compteById(S.filt.scpt); if (c && ((S.filt.smq && c.marque !== S.filt.smq) || (S.filt.scan && c.canal !== S.filt.scan))) S.filt.scpt = ''; } render(); return; }
+  if (el.dataset.auto) { act(() => mutate(d => { d.reglages.auto = Object.assign({}, d.reglages.auto, { [el.dataset.auto]: el.checked }); }, 'a modifié les envois automatiques'), 'Enregistré'); return; }
   if (el.dataset.notif) { act(() => mutate(d => { d.reglages.notifMail = el.checked; }, el.checked ? 'a activé les notifications par e-mail' : 'a désactivé les notifications par e-mail'), el.checked ? 'Notifications activées' : 'Notifications désactivées'); return; }
   if (el.dataset.pf) { const v = el.value.trim(); if (v) editPub(id, x => { x.titre = v; }); return; }
   if (el.dataset.pt) { editPub(id, x => { x.textes = x.textes || {}; x.textes[el.dataset.pt] = el.value; }); return; }
@@ -1811,6 +1919,7 @@ async function start() {
     render();
     if (S.metaMsg) toast(S.metaMsg, true);
     if (S.metaJust) { S.metaJust = false; act(async () => { try { if (!linkedPages().length) await choosePage(); if (linkedPages().length) S.metaRes = await metaSync(); } catch (e) { throw metaErr(e); } }).then(() => { if (S.metaRes != null) toast(`Facebook connecté : statistiques mises à jour pour ${S.metaRes} publication${S.metaRes > 1 ? 's' : ''}`); S.metaRes = null; }); }
+    store.listProjets().then(l => { S.projets = l; }).catch(() => { S.projets = []; });
     if (!DEMO) store.backup({ date: new Date().toISOString(), par: S.user.nom, data: S.data }).catch(() => { /* au prochain passage */ });
   } catch (e) {
     console.error(e);

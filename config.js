@@ -12,5 +12,8 @@ window.APP_CONFIG = {
   metaAppId: "1712658607057967"
   ,
   // Administrateurs de secours : toujours administrateurs, même si la liste des personnes est modifiée
+  // Suivi des projets : dossier des projets (même bibliothèque SharePoint) et adresse
+  projetsDossier: "Direction Générale ASSDCA/Instances/Conseil d'administration/Projets ASSDCA/Projets",
+  suiviUrl: "https://assdca-76.github.io/suivi-projets/",
   admins: ["morgan.jovelin@assdca.fr"]
 };
