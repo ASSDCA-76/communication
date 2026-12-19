@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 27;
+const APP_VERSION = 28;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -728,22 +728,40 @@ function vPublication() {
 
 
 /* ---------- Médiathèque ---------- */
+// Dossier d'un média : la Page ou le compte d'où il vient, sinon « déposés dans l'application »
+const mDossier = m => m.compte || '_app';
+const dossierNom = k => k === '_app' ? 'Déposés dans l\'application' : ((compteById(k) || {}).nom || 'Autre compte');
+const dossierCanal = k => k === '_app' ? '' : ((compteById(k) || {}).canal || (k.startsWith('ig_') ? 'instagram' : 'facebook'));
 function vMedias() {
-  const f = S.filt;
-  const ms = D().medias.filter(m => (!f.mtype || m.type === f.mtype) && (!f.mmarque || m.marque === f.mmarque) && (!f.mdroits || m.droits === f.mdroits)).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-  const sel = D().medias.find(m => m.id === S.sel.media) || null;
-  const nAv = D().medias.filter(m => m.droits !== 'ok').length;
+  const f = S.filt, all = D().medias;
+  const base = all.filter(m => (!f.mtype || m.type === f.mtype) && (!f.mdroits || m.droits === f.mdroits));
+  const mqs = D().reglages.marques.map(m => ({ m, n: base.filter(x => x.marque === m.id).length })).filter(x => x.n || x.m.id === f.mmarque);
+  if (f.mmarque && !mqs.some(x => x.m.id === f.mmarque)) f.mmarque = '';
+  const inMq = base.filter(m => !f.mmarque || m.marque === f.mmarque);
+  const dossiers = [...new Set(inMq.map(mDossier))].map(k => ({ k, n: inMq.filter(m => mDossier(m) === k).length })).sort((a, b) => (a.k === '_app') - (b.k === '_app') || b.n - a.n);
+  if (f.mdos && !dossiers.some(x => x.k === f.mdos)) f.mdos = '';
+  const ms = inMq.filter(m => !f.mdos || mDossier(m) === f.mdos).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  const sel = all.find(m => m.id === S.sel.media) || null;
+  const nAv = all.filter(m => m.droits !== 'ok').length;
   const used = sel ? D().publications.filter(p => (p.medias || []).includes(sel.id)) : [];
   const det = sel ? `<section class="card mdet">${mthumb(sel, 190)}<h2 style="font-size:16px">${esc(sel.titre || sel.name)}</h2>${sel.source && CANAUX[sel.source] ? `<p class="muted" style="margin:0;font-size:12.5px">${cchip(sel.source, 16)} Importée de ${CANAUX[sel.source][0]} · publiée le ${fmtD(sel.date)}${sel.lienPost ? ` · <a href="${esc(GUARD.safeHref(sel.lienPost))}" target="_blank" rel="noopener">voir la publication</a>` : ''}</p>` : ''}
     ${[['Date', fmtD(sel.date)], ['Ajouté par', esc(sel.auteur || '')], ['Marque', esc(marque(sel.marque).nom)], ['Type', TYPES_MEDIA[sel.type] || ''], ['Fichier', esc(sel.name)], ['Utilisé dans', used.length + ' publication' + (used.length > 1 ? 's' : '')]].map(([a, b]) => `<div class="kv"><span>${a}</span><b>${b}</b></div>`).join('')}
     <div class="chips">${(sel.tags || []).map(t => `<span class="tag">${ic('tag', 12)}${esc(t)}</span>`).join('')}</div>
     ${pill(DROITS[sel.droits || 'averifier'])}
     <div class="chips">${isCom() ? `<button class="btn p sm" data-a="newPub" data-media="${sel.id}">Utiliser dans une publication</button>` : ''}${sel.webUrl && !DEMO ? `<a class="btn sm" href="${esc(sel.webUrl)}" target="_blank" rel="noopener">${ic('download', 14)}Ouvrir</a>` : ''}<button class="btn sm" data-a="editMedia" data-id="${sel.id}">${ic('edit', 14)}Modifier</button></div></section>` : `<section class="card mdet hide-m"><p class="muted" style="margin:0">Cliquez sur un média pour voir ses informations et son droit à l'image.</p></section>`;
+  const card = m => `<button class="mcard${sel && sel.id === m.id ? ' on' : ''}" data-a="selMedia" data-id="${m.id}">${mthumb(m, 118)}<span class="mrow">${m.compte ? `<span class="mcpt">${cchip(dossierCanal(m.compte), 14)}<span>${esc(dossierNom(m.compte))}</span></span>` : mchip(m.marque, 1)}${m.droits === 'ok' ? '' : pill([m.droits === 'mineurs' ? 'Mineurs' : 'À vérifier', DROITS[m.droits || 'averifier'][1], DROITS[m.droits || 'averifier'][2]])}</span></button>`;
+  const LIM = 18;
+  // Rangement : marque, puis Page ou compte d'origine
+  const group = (list, k, mq) => { const a = list.filter(m => mDossier(m) === k); return `<div class="mgrp"><div class="mgh">${k === '_app' ? ic('upload', 15) : cchip(dossierCanal(k), 18)}<b>${esc(dossierNom(k))}</b><span class="muted">${a.length} média${a.length > 1 ? 's' : ''}</span>${a.length > LIM ? `<button class="btn sm" data-a="mopen" data-mq="${mq}" data-dos="${k}">Tout voir</button>` : ''}</div><div class="mg">${a.slice(0, f.mdos ? a.length : LIM).map(card).join('')}</div></div>`; };
+  const marqueBlock = x => { const list = ms.filter(m => m.marque === x.m.id); if (!list.length) return ''; const ks = [...new Set(list.map(mDossier))].sort((a, b) => (a === '_app') - (b === '_app') || list.filter(m => mDossier(m) === b).length - list.filter(m => mDossier(m) === a).length); return `<section class="mmq"><div class="mmh"><span class="dot" style="background:${x.m.couleur}"></span><h2>${esc(x.m.nom)}</h2><span class="muted">${list.length} média${list.length > 1 ? 's' : ''}</span>${!f.mmarque ? `<button class="btn sm" data-a="fset" data-f="mmarque" data-v="${x.m.id}">Ouvrir</button>` : ''}</div>${ks.map(k => group(list, k, x.m.id)).join('')}</section>`; };
+  const tabs = `<div class="mtabs" role="tablist"><button class="mtab${!f.mmarque ? ' on' : ''}" data-a="mopen" data-mq="" data-dos="">Toutes les marques <span>${base.length}</span></button>${mqs.map(x => `<button class="mtab${f.mmarque === x.m.id ? ' on' : ''}" data-a="mopen" data-mq="${x.m.id}" data-dos=""><i style="background:${x.m.couleur}"></i>${esc(x.m.nom)} <span>${x.n}</span></button>`).join('')}</div>`;
+  const sub = f.mmarque && dossiers.length > 1 ? `<div class="chips">${[{ k: '', n: inMq.length }].concat(dossiers).map(x => `<button class="fchip${(f.mdos || '') === x.k ? ' on' : ''}" data-a="mopen" data-mq="${f.mmarque}" data-dos="${x.k}">${x.k ? (x.k === '_app' ? '' : cchip(dossierCanal(x.k), 14) + ' ') + esc(dossierNom(x.k)) : 'Toutes les Pages'} · ${x.n}</button>`).join('')}</div>` : '';
   return shell(`
-  <div class="pagehd"><div><h1>Médiathèque</h1><p>Photos, vidéos, logos et visuels de toutes les marques · rangés dans SharePoint</p></div><div class="chips">${isCom() && metaLinked() ? `<button class="btn" data-a="metaPhotos">${ic('download', 15)}Photos des réseaux</button>` : ''}<button class="btn p" data-a="newMedia">${ic('upload', 16)}Déposer</button></div></div>
-  <div class="chips"><select class="fsel" data-f="mtype" aria-label="Type"><option value="">Tous les types</option>${opts(Object.entries(TYPES_MEDIA), f.mtype)}</select><select class="fsel" data-f="mmarque" aria-label="Marque"><option value="">Toutes les marques</option>${marqueOpts(f.mmarque)}</select><select class="fsel" data-f="mdroits" aria-label="Droits"><option value="">Tous les droits</option>${opts(Object.entries(DROITS).map(([k, v]) => [k, v[0]]), f.mdroits)}</select>${nAv ? `<button class="fchip" data-a="fset" data-f="mdroits" data-v="averifier">${nAv} à vérifier</button>` : ''}</div>
+  <div class="pagehd"><div><h1>Médiathèque</h1><p>Photos, vidéos, logos et visuels, rangés par marque puis par Page d'origine · dans SharePoint</p></div><div class="chips">${isCom() && metaLinked() ? `<button class="btn" data-a="metaPhotos">${ic('download', 15)}Photos des réseaux</button>` : ''}<button class="btn p" data-a="newMedia">${ic('upload', 16)}Déposer</button></div></div>
+  ${tabs}${sub}
+  <div class="chips"><select class="fsel" data-f="mtype" aria-label="Type"><option value="">Tous les types</option>${opts(Object.entries(TYPES_MEDIA), f.mtype)}</select><select class="fsel" data-f="mdroits" aria-label="Droits"><option value="">Tous les droits</option>${opts(Object.entries(DROITS).map(([k, v]) => [k, v[0]]), f.mdroits)}</select>${nAv ? `<button class="fchip" data-a="fset" data-f="mdroits" data-v="averifier">${nAv} à vérifier</button>` : ''}</div>
   <div class="mlay">
-    <div class="mg">${ms.map(m => `<button class="mcard${sel && sel.id === m.id ? ' on' : ''}" data-a="selMedia" data-id="${m.id}">${mthumb(m, 118)}<span class="mrow">${mchip(m.marque, 1)}${m.droits === 'ok' ? '' : pill([m.droits === 'mineurs' ? 'Mineurs' : 'À vérifier', DROITS[m.droits || 'averifier'][1], DROITS[m.droits || 'averifier'][2]])}</span></button>`).join('') || empty('Aucun média. Déposez vos premières photos avec « Déposer ».')}</div>
+    <div class="mcol">${ms.length ? mqs.map(marqueBlock).join('') : empty('Aucun média. Déposez vos premières photos avec « Déposer » ou importez celles de vos Pages avec « Photos des réseaux ».')}</div>
     ${det}
   </div>`, '<b>Médiathèque</b>');
 }
@@ -2222,7 +2240,8 @@ const A = {
   logout: () => { if (DEMO) { if (confirm('Effacer toutes les données de démonstration de ce navigateur ?')) store.logout(); } else if (confirm('Se déconnecter de l\'application ?')) store.logout(); },
   addMenu: () => addMenu(),
   navMenu: () => { const com = isCom(); const l = NAV.filter(x => com || !x[4]).concat([['charte', 'Charte et logos', 'palette', '#/charte']].concat(isAdmin() ? [['parametres', 'Paramètres', 'settings', '#/parametres']] : [])); openForm({ title: 'Menu', submit: 'Fermer', fields: [{ n: 'i', t: 'info', html: `<div class="addg">${l.map(([k, lab, i, h]) => `<a class="addit" href="${h}">${ic(i, 20)}<span><b>${lab}</b></span></a>`).join('')}${isAdmin() ? '' : `<button type="button" class="addit" data-a="logout">${ic('logout', 20)}<span><b>Se déconnecter</b></span></button>`}</div>` }], onSubmit: () => {} }); },
-  fset: el => { S.filt[el.dataset.f] = el.dataset.v; render(); },
+  fset: el => { S.filt[el.dataset.f] = el.dataset.v; if (el.dataset.f === 'mmarque') S.filt.mdos = ''; render(); },
+  mopen: el => { S.filt.mmarque = el.dataset.mq || ''; S.filt.mdos = el.dataset.dos || ''; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); },
   calSel: el => { S.cal.sel = el.dataset.v; render(); },
   calMove: el => { const n = +el.dataset.v; if (!n) S.cal = { m: today().slice(0, 7), sel: today() }; else { const [y, m] = S.cal.m.split('-').map(Number); const d = new Date(y, m - 1 + n, 1); S.cal.m = isoDay(d).slice(0, 7); } render(); },
   pseg: el => { S.sel.pseg = el.dataset.v; render(); },
