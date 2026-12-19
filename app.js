@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 26;
+const APP_VERSION = 27;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -734,13 +734,13 @@ function vMedias() {
   const sel = D().medias.find(m => m.id === S.sel.media) || null;
   const nAv = D().medias.filter(m => m.droits !== 'ok').length;
   const used = sel ? D().publications.filter(p => (p.medias || []).includes(sel.id)) : [];
-  const det = sel ? `<section class="card mdet">${mthumb(sel, 190)}<h2 style="font-size:16px">${esc(sel.titre || sel.name)}</h2>
+  const det = sel ? `<section class="card mdet">${mthumb(sel, 190)}<h2 style="font-size:16px">${esc(sel.titre || sel.name)}</h2>${sel.source && CANAUX[sel.source] ? `<p class="muted" style="margin:0;font-size:12.5px">${cchip(sel.source, 16)} Importée de ${CANAUX[sel.source][0]} · publiée le ${fmtD(sel.date)}${sel.lienPost ? ` · <a href="${esc(GUARD.safeHref(sel.lienPost))}" target="_blank" rel="noopener">voir la publication</a>` : ''}</p>` : ''}
     ${[['Date', fmtD(sel.date)], ['Ajouté par', esc(sel.auteur || '')], ['Marque', esc(marque(sel.marque).nom)], ['Type', TYPES_MEDIA[sel.type] || ''], ['Fichier', esc(sel.name)], ['Utilisé dans', used.length + ' publication' + (used.length > 1 ? 's' : '')]].map(([a, b]) => `<div class="kv"><span>${a}</span><b>${b}</b></div>`).join('')}
     <div class="chips">${(sel.tags || []).map(t => `<span class="tag">${ic('tag', 12)}${esc(t)}</span>`).join('')}</div>
     ${pill(DROITS[sel.droits || 'averifier'])}
     <div class="chips">${isCom() ? `<button class="btn p sm" data-a="newPub" data-media="${sel.id}">Utiliser dans une publication</button>` : ''}${sel.webUrl && !DEMO ? `<a class="btn sm" href="${esc(sel.webUrl)}" target="_blank" rel="noopener">${ic('download', 14)}Ouvrir</a>` : ''}<button class="btn sm" data-a="editMedia" data-id="${sel.id}">${ic('edit', 14)}Modifier</button></div></section>` : `<section class="card mdet hide-m"><p class="muted" style="margin:0">Cliquez sur un média pour voir ses informations et son droit à l'image.</p></section>`;
   return shell(`
-  <div class="pagehd"><div><h1>Médiathèque</h1><p>Photos, vidéos, logos et visuels de toutes les marques · rangés dans SharePoint</p></div><button class="btn p" data-a="newMedia">${ic('upload', 16)}Déposer</button></div>
+  <div class="pagehd"><div><h1>Médiathèque</h1><p>Photos, vidéos, logos et visuels de toutes les marques · rangés dans SharePoint</p></div><div class="chips">${isCom() && metaLinked() ? `<button class="btn" data-a="metaPhotos">${ic('download', 15)}Photos des réseaux</button>` : ''}<button class="btn p" data-a="newMedia">${ic('upload', 16)}Déposer</button></div></div>
   <div class="chips"><select class="fsel" data-f="mtype" aria-label="Type"><option value="">Tous les types</option>${opts(Object.entries(TYPES_MEDIA), f.mtype)}</select><select class="fsel" data-f="mmarque" aria-label="Marque"><option value="">Toutes les marques</option>${marqueOpts(f.mmarque)}</select><select class="fsel" data-f="mdroits" aria-label="Droits"><option value="">Tous les droits</option>${opts(Object.entries(DROITS).map(([k, v]) => [k, v[0]]), f.mdroits)}</select>${nAv ? `<button class="fchip" data-a="fset" data-f="mdroits" data-v="averifier">${nAv} à vérifier</button>` : ''}</div>
   <div class="mlay">
     <div class="mg">${ms.map(m => `<button class="mcard${sel && sel.id === m.id ? ' on' : ''}" data-a="selMedia" data-id="${m.id}">${mthumb(m, 118)}<span class="mrow">${mchip(m.marque, 1)}${m.droits === 'ok' ? '' : pill([m.droits === 'mineurs' ? 'Mineurs' : 'À vérifier', DROITS[m.droits || 'averifier'][1], DROITS[m.droits || 'averifier'][2]])}</span></button>`).join('') || empty('Aucun média. Déposez vos premières photos avec « Déposer ».')}</div>
@@ -1912,6 +1912,93 @@ function metaCard() {
     <p class="muted" style="margin:0;font-size:12.5px">Si une Page manque, reconnectez-vous et cochez-la dans la fenêtre Facebook (« Modifier l'accès »). TikTok reste à saisir à la main.</p></section>`;
 }
 
+/* ---------- Photos des Pages et comptes vers la médiathèque, rangées par marque ---------- */
+// Photos publiées : Facebook (photo seule ou album) et Instagram (image ou carrousel) ; les vidéos ne sont pas importées
+async function photosOf(page, lien, days) {
+  const since = Math.floor((Date.now() - days * 864e5) / 1000), out = [];
+  const fb = await Meta.list(`${page.id}/published_posts?fields=id,message,created_time,permalink_url,attachments{media_type,media{image{src}},subattachments.limit(30){media_type,media{image{src}}}}&since=${since}&limit=50`, 3000, page.access_token);
+  fb.forEach(x => {
+    const imgs = [];
+    ((x.attachments || {}).data || []).forEach(a => {
+      const subs = ((a.subattachments || {}).data || []);
+      (subs.length ? subs : [a]).forEach(s => { const src = ((s.media || {}).image || {}).src; if (src && /photo|album|image/.test(String(s.media_type || a.media_type || '').toLowerCase())) imgs.push(src); });
+    });
+    imgs.forEach((src, i) => out.push({ key: x.id + '#' + i, canal: 'facebook', postId: x.id, date: localDay(x.created_time), text: x.message || '', lien: x.permalink_url, src, marque: lien.marque, compte: 'fb_' + page.id }));
+  });
+  const ig = page.instagram_business_account;
+  if (ig) {
+    const media = await Meta.list(`${ig.id}/media?fields=id,caption,timestamp,permalink,media_type,media_url,children{media_type,media_url}&limit=50`, 3000, page.access_token);
+    media.filter(x => new Date(x.timestamp) / 1000 > since).forEach(x => {
+      const imgs = x.media_type === 'CAROUSEL_ALBUM' ? ((x.children || {}).data || []).filter(c => c.media_type === 'IMAGE').map(c => c.media_url) : x.media_type === 'IMAGE' ? [x.media_url] : [];
+      imgs.filter(Boolean).forEach((src, i) => out.push({ key: x.id + '#' + i, canal: 'instagram', postId: x.id, date: localDay(x.timestamp), text: x.caption || '', lien: x.permalink, src, marque: lien.marque, compte: 'ig_' + ig.id }));
+    });
+  }
+  return out;
+}
+const sha256 = async blob => [...new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))].map(b => b.toString(16).padStart(2, '0')).join('');
+const photoTitle = t => { const l = String(t || '').split('\n').map(x => x.trim()).find(Boolean) || ''; return l.length > 70 ? l.slice(0, 67).replace(/\s+\S*$/, '') + '…' : l; };
+async function metaPhotos(v) {
+  const sel = linkedPages().filter(l => v.pages.includes(l.pageId));
+  const live = await livePages(), known = new Set(D().medias.flatMap(m => [m.src].concat(m.autres || [])).filter(Boolean)), hashes = new Set(D().medias.map(m => m.hash).filter(Boolean));
+  let cands = [];
+  for (const l of sel) {
+    const page = live.find(p => p.id === l.pageId); if (!page) continue;
+    toast(`Lecture des photos de « ${l.pageName} »…`);
+    cands = cands.concat(await photosOf(page, l, +v.jours));
+  }
+  const todo = cands.filter(c => !known.has(c.key)).sort((a, b) => b.date.localeCompare(a.date));
+  if (!todo.length) return { n: 0, reste: 0, vus: cands.length };
+  const lot = todo.slice(0, 120), done = [], doublons = [];
+  let echec = 0;
+  const flush = async () => {
+    if (!done.length && !doublons.length) return;
+    const batch = done.splice(0), dup = doublons.splice(0);
+    await mutate(d => {
+      batch.forEach(m => {
+        d.medias.push(m);
+        const p = d.publications.find(x => x.postIds && x.postIds[m.source] === m.postId);
+        if (p) { p.medias = p.medias || []; if (!p.medias.includes(m.id)) p.medias.push(m.id); }
+      });
+      // Photo déjà présente (même image sur Facebook et Instagram) : on garde la trace pour ne pas la relire
+      dup.forEach(([key, id]) => { const m = d.medias.find(x => x.id === id); if (m) m.autres = [...new Set((m.autres || []).concat(key))]; });
+    }, `a importé ${batch.length} photo${batch.length > 1 ? 's' : ''} depuis Facebook et Instagram`, { lenient: true });
+  };
+  for (let i = 0; i < lot.length; i++) {
+    const c = lot[i];
+    if (i % 5 === 0) toast(`Photos : ${i + 1} sur ${lot.length}${todo.length > lot.length ? ' (premier lot)' : ''}…`);
+    let blob;
+    try { const r = await fetch(c.src, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer' }); if (!r.ok) throw new Error(r.status); blob = await r.blob(); }
+    catch (e) { echec++; if (echec >= 3 && echec === i + 1) throw { msg: 'Facebook ou Instagram refuse le téléchargement des photos depuis ce navigateur. Réessayez depuis un ordinateur avec Chrome ou Edge.' }; continue; }
+    if (!/^image\//.test(blob.type) || blob.size > 15e6) { echec++; continue; }
+    const h = await sha256(blob), same = D().medias.find(m => m.hash === h) || done.find(m => m.hash === h);
+    if (hashes.has(h) || same) { if (same) doublons.push([c.key, same.id]); continue; }
+    hashes.add(h);
+    const ext = blob.type === 'image/png' ? 'png' : blob.type === 'image/webp' ? 'webp' : 'jpg';
+    const titre = photoTitle(c.text) || `Photo ${CANAUX[c.canal][0]} du ${fmtD(c.date)}`;
+    const file = new File([blob], `${c.date} ${slug(titre).slice(0, 50) || 'photo'} ${c.postId.slice(-6)}-${c.key.split('#')[1]}.${ext}`, { type: blob.type });
+    const up = await store.upload(`${mediaSub(c.marque)}/Réseaux sociaux/${c.date.slice(0, 4)}`, file);
+    done.push(Object.assign({ id: uid(), titre, marque: c.marque, type: 'photo', tags: [CANAUX[c.canal][0]], droits: v.droits, date: c.date, auteur: S.user.nom, src: c.key, hash: h, source: c.canal, postId: c.postId, compte: c.compte, lienPost: c.lien }, up));
+    if (done.length >= 15) await flush();
+  }
+  await flush();
+  const n = D().medias.filter(m => m.src && lot.some(c => c.key === m.src)).length;
+  return { n, reste: Math.max(0, todo.length - lot.length), vus: cands.length, echec };
+}
+function photosForm() {
+  const lp = linkedPages();
+  if (!lp.length) { toast('Reliez d\'abord vos Pages Facebook dans Paramètres.', true); return; }
+  openForm({ title: 'Importer les photos de Facebook et Instagram', submit: 'Importer', fields: [
+    { n: 'pages', l: 'Pages et comptes Instagram associés', t: 'multi', o: lp.map(l => [l.pageId, `${l.pageName}${l.igUser ? ' + @' + l.igUser : ''} · ${marque(l.marque).nom}`]), full: 1, req: 1 },
+    { n: 'jours', l: 'Période', t: 'select', o: [['92', '3 derniers mois'], ['183', '6 derniers mois'], ['366', '12 derniers mois'], ['731', '2 dernières années'], ['1100', '3 dernières années']] },
+    { n: 'droits', l: 'Droit à l\'image', t: 'select', o: [['ok', 'Déjà publiées par l\'association : vérifié'], ['averifier', 'À vérifier une par une']] },
+    { n: 'x', t: 'info', html: '<p class="muted" style="margin:0;font-size:13px">Chaque photo est rangée dans la marque de sa Page, dans SharePoint (Medias › marque › Réseaux sociaux › année) et reliée à sa publication. Les photos déjà importées et les doublons (même photo sur Facebook et Instagram) sont ignorés. Import par lots de 120 photos : relancez pour la suite. Préférez un ordinateur.</p>' }
+  ], values: { pages: lp.map(l => l.pageId), jours: '366', droits: 'ok' }, onSubmit: v => act(async () => {
+    try { S.photoRes = await metaPhotos(v); } catch (e) { throw metaErr(e); }
+    const r = S.photoRes;
+    toast(r.n ? `${r.n} photo${r.n > 1 ? 's' : ''} importée${r.n > 1 ? 's' : ''}${r.reste ? ` · ${r.reste} restante${r.reste > 1 ? 's' : ''} : relancez l'import` : ''}` : r.vus ? 'Aucune nouvelle photo : tout est déjà dans la médiathèque.' : 'Aucune photo trouvée sur la période.');
+  }) });
+}
+
 
 /* ---------- Formulaires ---------- */
 // Modèle de la marque : texte d'accroche, informations pratiques, hashtags
@@ -2212,6 +2299,7 @@ const A = {
   editBudget: () => { const y = S.filt.annee, b = (D().reglages.budgets || {})[y] || {}; openForm({ title: 'Budget prévisionnel ' + y, fields: D().reglages.postes.map(p => ({ n: p.id, l: p.nom + ' (€)', t: 'number' })), values: b, onSubmit: v => act(() => mutate(d => { d.reglages.budgets[y] = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, +x || 0])); }, `a saisi le budget prévisionnel ${y}`), 'Prévisionnel enregistré') }); },
   printBudget: () => printBudget(),
   printBilan: () => printBilan(),
+  metaPhotos: () => photosForm(),
   bilanCA: () => printBilanCA(),
   bilanWord: () => bilanWord(),
   bilanPpt: () => bilanPpt().catch(e => { console.error(e); toast((e && e.msg) || 'La présentation n\'a pas pu être créée.', true); }),
