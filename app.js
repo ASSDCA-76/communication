@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 23;
+const APP_VERSION = 24;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -366,6 +366,7 @@ function normalize(d) {
   d = d || b;
   Object.keys(b).forEach(k => { if (d[k] == null) d[k] = b[k]; });
   ['marques', 'postes', 'budgets', 'charte'].forEach(k => { if (d.reglages[k] == null) d.reglages[k] = b.reglages[k]; });
+  (d.reglages.marques || []).forEach(m => { m.couleur = GUARD.safeColor(m.couleur, '#1C1C68'); m.fond = GUARD.safeColor(m.fond, '#EEF0F8'); });
   const mt = d.reglages.meta; if (mt && mt.pageId && !mt.pages) { mt.pages = [{ pageId: mt.pageId, pageName: mt.pageName, marque: 'assdca', igId: mt.igId || '', igUser: mt.igUser || '' }]; delete mt.pageId; delete mt.pageName; delete mt.igId; delete mt.igUser; }
   if (!d.reglages.comptes) d.reglages.comptes = [{ id: 'site_assdca', canal: 'site', nom: 'assdca.fr', marque: 'assdca' }, { id: 'site_solidaires', canal: 'site', nom: 'les-solidaires.org', marque: 'solidaires' }, { id: 'site_geosecours', canal: 'site', nom: 'geosecours.fr', marque: 'geosecours' }];
   if (!d.reglages.mscAjoutee) { if (!d.reglages.marques.some(m => m.id === 'msc' || /^msc$/i.test(m.nom))) d.reglages.marques.splice(1, 0, { id: 'msc', nom: 'MSC', couleur: '#6941C6', fond: '#F0EBFC', ton: 'À définir.', approbateurs: [], regle: 'un' }); d.reglages.mscAjoutee = true; }
@@ -384,6 +385,7 @@ async function loadData() {
   S.step = 'lecture des données';
   const r = await store.getData();
   S.data = normalize(r.data); S.etag = r.etag;
+  S.guardIssues = GUARD.scan(S.data);
   if (!r.data) { S.etag = await store.saveData(S.data, null); }
   // Seules les personnes approuvées entrent ; les administrateurs de config.js le sont toujours
   const boot = (CFG.admins || []).map(x => x.toLowerCase()).includes(S.user.email);
@@ -395,11 +397,18 @@ async function loadData() {
   }
   S.loaded = true;
 }
-async function mutate(fn, action) {
+const bootAdmin = () => !!S.user && (CFG.admins || []).map(x => x.toLowerCase()).includes(S.user.email);
+// Garde de sécurité : contrôle ce qui change avant chaque enregistrement
+function guardCheck(before, after, opts = {}) {
+  const g = GUARD.checkSave(before, after, { lenient: opts.lenient, allowBulk: opts.allowBulk, roles: { list: x => x && x.personnes, key: 'role', canChange: isAdmin() || bootAdmin() } });
+  if (g) { if (!DEMO) console.warn('[sécurité]', g); throw { code: 'guard', msg: g }; }
+}
+async function mutate(fn, action, opts = {}) {
   for (let i = 0; i < 4; i++) {
     const d = clone(S.data);
     const out = fn(d);
     if (action) { d.historique.unshift({ q: new Date().toISOString(), par: S.user.nom, action }); d.historique = d.historique.slice(0, 300); }
+    guardCheck(S.data, d, opts);
     try { S.etag = await store.saveData(d, S.etag); S.data = d; return out; }
     catch (e) { if (e.code !== 412) throw e; const r = await store.getData(); S.data = normalize(r.data); S.etag = r.etag; }
   }
@@ -453,6 +462,8 @@ const mthumb = (m, h = 110, cls = '') => { const mq = marque(m.marque); return `
 const NAV = [['home', 'Accueil', 'home', '#/', 0], ['calendrier', 'Calendrier', 'cal', '#/calendrier', 0], ['publications', 'Publications', 'send', '#/publications', 0], ['medias', 'Médiathèque', 'image', '#/medias', 0], ['campagnes', 'Campagnes', 'flag', '#/campagnes', 1], ['presse', 'Presse', 'news', '#/presse', 1], ['newsletter', 'Newsletter', 'mail', '#/newsletter', 1], ['stats', 'Statistiques', 'chart', '#/stats', 1], ['budget', 'Budget', 'euro', '#/budget', 1]];
 const GROUPS = [['Au quotidien', ['home', 'calendrier', 'publications']], ['Ressources', ['medias', 'campagnes', 'presse', 'newsletter']], ['Pilotage', ['stats', 'budget']]];
 const SECT = { publication: 'publications', campagne: 'campagnes', newsletter: 'newsletter', charte: 'charte', parametres: 'parametres' };
+// Bandeau de sécurité (administrateurs) : éléments suspects repérés au chargement
+const guardBar = () => isAdmin() && !DEMO && (S.guardIssues || []).length ? `<div class="gbar">${ic('alert', 16)}<span><b>${S.guardIssues.length} élément${S.guardIssues.length > 1 ? 's' : ''} suspect${S.guardIssues.length > 1 ? 's' : ''}</b> dans les données. Ils ne sont pas exécutés ; vérifiez-les.</span><button class="btn sm" data-a="guardShow">Voir</button></div>` : '';
 function shell(content, crumb) {
   const n = S.route.name, sec = SECT[n] || n;
   const com = isCom();
@@ -480,7 +491,7 @@ function shell(content, crumb) {
         ${isAdmin() ? `<a href="#/parametres" class="btn only-m" aria-label="Paramètres" style="padding:0 10px">${ic('settings', 18)}</a>` : `<button class="btn only-m" data-a="logout" aria-label="Se déconnecter" style="padding:0 10px">${ic('logout', 18)}</button>`}
       </div>
     </header>
-    <main class="content">${content}</main>
+    <main class="content">${guardBar()}${content}</main>
   </div>
 </div>
 <nav class="bottomnav" aria-label="Navigation">${mob.slice(0, 2).map(x => item(x, 22)).join('')}<button class="badd" data-a="addMenu" aria-label="Créer">${ic('plus', 26)}</button>${mob.slice(2).map(x => item(x, 22)).join('')}<a href="#" data-a="navMenu" class="${['medias', 'campagnes', 'presse', 'newsletter', 'stats', 'budget', 'charte', 'calendrier'].includes(sec) && !mob.some(x => x[0] === sec) ? 'on' : ''}">${ic('grid', 22)}<span>Menu</span></a></nav>`;
@@ -691,7 +702,7 @@ function vPublication() {
     <div class="col">
       <section class="card">${hd('Diffusion', null, null, ro ? '' : `<button class="btn sm" data-a="editPubMeta" data-id="${p.id}">${ic('edit', 14)}Modifier</button>`)}
         ${[['Date et heure', p.date ? fmtD(p.date) + (p.heure ? ' à ' + p.heure : '') : '—'], ['Où', pubCibles(p).map(c => esc(cibleLabel(c))).join('<br>') || '—'], ['Rédaction', pname(p.redacteur) || '—'], ['Approbation', esc(validateur) + (approvers(mq).length > 1 ? (mq.regle === 'tous' ? ' (tous)' : ' (un seul suffit)') : '')], ['Campagne', camp ? `<a href="#/campagne/${camp.id}">${esc(camp.nom)}</a>` : '—'], ['Coût', p.cout ? eur(p.cout) : '—'], ...(p.fb && p.fb.id ? [['Facebook', p.statut === 'pub' ? 'publié automatiquement' : `programmé pour le ${new Date(p.fb.pour).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}`]] : [])].map(([a, b]) => `<div class="kv"><span>${a}</span><b>${b}</b></div>`).join('')}
-        ${Object.entries(p.stats || {}).map(([k, v]) => `<div class="kv"><span>${cchip(k, 16)} ${CANAUX[k][0]}</span><b>${(+v.portee || 0).toLocaleString('fr-FR')} pers. · ${(+v.interactions || 0).toLocaleString('fr-FR')} inter.${(p.liens || {})[k] ? ` <a href="${esc(p.liens[k])}" target="_blank" rel="noopener" aria-label="Voir le post">${ic('link', 13)}</a>` : ''}</b></div>`).join('')}${p.statut === 'pub' ? `<div class="kv"><span>Personnes touchées</span><b>${p.portee ? Number(p.portee).toLocaleString('fr-FR') : '—'}</b></div><div class="kv"><span>Interactions</span><b>${p.interactions ? Number(p.interactions).toLocaleString('fr-FR') : '—'}</b></div>` : ''}
+        ${Object.entries(p.stats || {}).map(([k, v]) => `<div class="kv"><span>${cchip(k, 16)} ${CANAUX[k][0]}</span><b>${(+v.portee || 0).toLocaleString('fr-FR')} pers. · ${(+v.interactions || 0).toLocaleString('fr-FR')} inter.${(p.liens || {})[k] ? ` <a href="${esc(GUARD.safeHref(p.liens[k]))}" target="_blank" rel="noopener" aria-label="Voir le post">${ic('link', 13)}</a>` : ''}</b></div>`).join('')}${p.statut === 'pub' ? `<div class="kv"><span>Personnes touchées</span><b>${p.portee ? Number(p.portee).toLocaleString('fr-FR') : '—'}</b></div><div class="kv"><span>Interactions</span><b>${p.interactions ? Number(p.interactions).toLocaleString('fr-FR') : '—'}</b></div>` : ''}
       </section>
       ${appr || p.statut === 'valid' ? `<section class="card">${hd('Approbations', (p.approbations || []).length || null)}${appr || '<p class="muted" style="margin:0;font-size:13px">Aucune approbation pour le moment.</p>'}</section>` : ''}
       <section class="card">${hd('Avant de valider', `${nChk}/${CHECKS.length}`, nChk === CHECKS.length ? '#067647' : '#B54708')}${CHECKS.map(([k, l]) => `<label class="cbrow"><input type="checkbox" class="check" data-chk="${k}" ${chk[k] ? 'checked' : ''} ${ro ? 'disabled' : ''}>${l}</label>`).join('')}</section>
@@ -769,7 +780,7 @@ function vPresse() {
   <div class="cgrid3">
     <section class="card">${hd('Carnet de contacts', d.contacts.length, null, `<button class="btn sm" data-a="newContact">${ic('plus', 14)}</button>`)}${d.contacts.slice().sort((a, b) => a.media.localeCompare(b.media, 'fr')).map(c => `<div class="row"><span class="cic" style="background:${c.type === 'radio' ? '#B54708' : c.type === 'tv' ? '#6941C6' : '#1C1C68'}">${ic(c.type === 'radio' ? 'radio' : 'news', 16)}</span><span class="t" data-a="editContact" data-id="${c.id}" style="cursor:pointer"><b>${esc(c.media)}</b><small>${esc([c.nom, c.role].filter(Boolean).join(' · '))}</small></span>${c.email ? `<a href="mailto:${esc(c.email)}" aria-label="E-mail">${ic('mail', 16)}</a>` : ''}${c.tel ? `<a href="tel:${esc(c.tel)}" aria-label="Téléphone">${ic('phone', 16)}</a>` : ''}</div>`).join('') || '<p class="muted hempty">Ajoutez vos contacts presse et radio.</p>'}</section>
     <section class="card">${hd('Communiqués', cps.length)}${cps.map(c => `<a class="row rowlink" data-a="editCommunique" data-id="${c.id}">${dateBox(c.date)}<span class="t"><b>${esc(c.titre)}</b><small>${(c.envoyes || []).length ? 'envoyé à ' + c.envoyes.length + ' média' + (c.envoyes.length > 1 ? 's' : '') : 'non envoyé'}</small></span>${pst(c.statut || 'redac')}</a>`).join('') || '<p class="muted hempty">Aucun communiqué.</p>'}<p class="muted" style="margin:0;font-size:12.5px">Le communiqué s'imprime sur le papier à en-tête de l'association et s'envoie depuis votre messagerie.</p></section>
-    <section class="card">${hd('Revue de presse', null, null, `<span class="muted" style="font-size:12.5px">${y} : ${rts.filter(r => (r.date || '').startsWith(y)).length} retombée(s)</span><button class="btn sm" data-a="newRetombee">${ic('plus', 14)}</button>`)}${rts.map(r => `<div class="row"><span class="t" data-a="editRetombee" data-id="${r.id}" style="cursor:pointer"><b>${esc(r.titre)}</b><small>${esc(r.media || '')} · ${fmtD(r.date)}</small></span>${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener" aria-label="Lire">${ic('link', 16)}</a>` : ''}${pill(r.ton === 'neg' ? ['Négatif', '#B42318', '#FDECEA'] : r.ton === 'neutre' ? ['Neutre', '#475467', '#F2F4F7'] : ['Positif', '#067647', '#E3F4EA'])}</div>`).join('') || '<p class="muted hempty">Notez ici les articles et reportages qui parlent de l\'association.</p>'}</section>
+    <section class="card">${hd('Revue de presse', null, null, `<span class="muted" style="font-size:12.5px">${y} : ${rts.filter(r => (r.date || '').startsWith(y)).length} retombée(s)</span><button class="btn sm" data-a="newRetombee">${ic('plus', 14)}</button>`)}${rts.map(r => `<div class="row"><span class="t" data-a="editRetombee" data-id="${r.id}" style="cursor:pointer"><b>${esc(r.titre)}</b><small>${esc(r.media || '')} · ${fmtD(r.date)}</small></span>${r.url ? `<a href="${esc(GUARD.safeHref(r.url))}" target="_blank" rel="noopener" aria-label="Lire">${ic('link', 16)}</a>` : ''}${pill(r.ton === 'neg' ? ['Négatif', '#B42318', '#FDECEA'] : r.ton === 'neutre' ? ['Neutre', '#475467', '#F2F4F7'] : ['Positif', '#067647', '#E3F4EA'])}</div>`).join('') || '<p class="muted hempty">Notez ici les articles et reportages qui parlent de l\'association.</p>'}</section>
   </div>`, '<b>Presse</b>');
 }
 
@@ -782,7 +793,7 @@ function vNewsletters() {
 }
 function nlHtml(n) {
   const sec = (n.sections || []).filter(s => (s.texte || '').trim());
-  return `<div style="font-family:Arial,Helvetica,sans-serif;max-width:620px;margin:0 auto;background:#ffffff;color:#101828"><div style="background:#1C1C68;color:#ffffff;padding:20px 24px"><div style="font-size:22px;font-weight:bold">Bénévole Info</div><div style="font-size:13px;color:#C9CBE6">${esc(n.titre)} · Secourir, Aider, Protéger</div></div><div style="padding:20px 24px">${sec.map(s => `<h2 style="font-size:17px;color:#1C1C68;margin:18px 0 6px">${esc(s.titre)}</h2><p style="font-size:14px;line-height:1.6;margin:0">${esc(s.texte).replace(/\n/g, '<br>')}</p>`).join('')}${n.cta && n.ctaUrl ? `<p style="margin:22px 0 0"><a href="${esc(n.ctaUrl)}" style="background:#1C1C68;color:#ffffff;padding:12px 18px;border-radius:8px;text-decoration:none;font-weight:bold">${esc(n.cta)}</a></p>` : ''}</div><div style="padding:14px 24px;font-size:11px;color:#475467;border-top:1px solid #E4E7EC">ASSDCA · 8 rue Léon Rogé, 76200 Dieppe · assdca.fr</div></div>`;
+  return `<div style="font-family:Arial,Helvetica,sans-serif;max-width:620px;margin:0 auto;background:#ffffff;color:#101828"><div style="background:#1C1C68;color:#ffffff;padding:20px 24px"><div style="font-size:22px;font-weight:bold">Bénévole Info</div><div style="font-size:13px;color:#C9CBE6">${esc(n.titre)} · Secourir, Aider, Protéger</div></div><div style="padding:20px 24px">${sec.map(s => `<h2 style="font-size:17px;color:#1C1C68;margin:18px 0 6px">${esc(s.titre)}</h2><p style="font-size:14px;line-height:1.6;margin:0">${esc(s.texte).replace(/\n/g, '<br>')}</p>`).join('')}${n.cta && n.ctaUrl ? `<p style="margin:22px 0 0"><a href="${esc(GUARD.safeHref(n.ctaUrl))}" style="background:#1C1C68;color:#ffffff;padding:12px 18px;border-radius:8px;text-decoration:none;font-weight:bold">${esc(n.cta)}</a></p>` : ''}</div><div style="padding:14px 24px;font-size:11px;color:#475467;border-top:1px solid #E4E7EC">ASSDCA · 8 rue Léon Rogé, 76200 Dieppe · assdca.fr</div></div>`;
 }
 function vNewsletter() {
   const n = D().newsletters.find(x => x.id === S.route.id);
@@ -1278,7 +1289,7 @@ async function metaSync(quiet) {
     res.forEach(([id, po, s]) => { const p = d.publications.find(x => x.id === id); if (p) { applyStats(p, po.canal, s); if (p.statut === 'prog') p.statut = 'pub'; } });
     d.reglages.meta = Object.assign({}, d.reglages.meta, { derniere: new Date().toISOString(), par: S.user.nom });
     mergeFollowers(d, snaps);
-  }, `a récupéré les statistiques Facebook et Instagram (${res.length} publication${res.length > 1 ? 's' : ''})`);
+  }, `a récupéré les statistiques Facebook et Instagram (${res.length} publication${res.length > 1 ? 's' : ''})`, { lenient: true });
   return res.length;
 }
 // Import de l'historique : chaque post absent de l'application devient une publication « Publiée »
@@ -1308,7 +1319,7 @@ async function metaImport(years = 1) {
       d.publications.push(p);
     });
     d.reglages.meta = Object.assign({}, d.reglages.meta, { importe: new Date().toISOString() });
-  }, `a importé ${groups.length} publication${groups.length > 1 ? 's' : ''} depuis Facebook et Instagram`);
+  }, `a importé ${groups.length} publication${groups.length > 1 ? 's' : ''} depuis Facebook et Instagram`, { lenient: true });
   return { n: groups.length };
 }
 /* Programmation sur la Page Facebook : Facebook publie lui-même à l'heure prévue */
@@ -1625,6 +1636,7 @@ const copy = async (t, msg) => { try { await navigator.clipboard.writeText(t); t
 /* ---------- Actions ---------- */
 const PID = el => el.dataset.id;
 const A = {
+  guardShow: () => openForm({ title: 'Éléments suspects', submit: 'Fermer', fields: [{ n: 'x', t: 'info', html: `<p class="muted" style="margin:0 0 10px;font-size:13px">Ces textes ont été repérés par la garde de sécurité au chargement. Ils sont affichés sans être exécutés. Corrigez-les ou supprimez l'élément concerné ; si vous ne les reconnaissez pas, prévenez le président.</p>${(S.guardIssues || []).map(g => `<div class="kv" style="align-items:flex-start"><span style="font-size:12.5px">${esc(g.path)}</span><b style="font-weight:600;font-size:13px">${esc(g.reason)}<br><span class="muted" style="font-weight:400">« ${esc(g.extrait)} »</span></b></div>`).join('')}` }], onSubmit: () => {} }),
   logout: () => { if (DEMO) { if (confirm('Effacer toutes les données de démonstration de ce navigateur ?')) store.logout(); } else if (confirm('Se déconnecter de l\'application ?')) store.logout(); },
   addMenu: () => addMenu(),
   navMenu: () => { const com = isCom(); const l = NAV.filter(x => com || !x[4]).concat([['charte', 'Charte et logos', 'palette', '#/charte']].concat(isAdmin() ? [['parametres', 'Paramètres', 'settings', '#/parametres']] : [])); openForm({ title: 'Menu', submit: 'Fermer', fields: [{ n: 'i', t: 'info', html: `<div class="addg">${l.map(([k, lab, i, h]) => `<a class="addit" href="${h}">${ic(i, 20)}<span><b>${lab}</b></span></a>`).join('')}${isAdmin() ? '' : `<button type="button" class="addit" data-a="logout">${ic('logout', 20)}<span><b>Se déconnecter</b></span></button>`}</div>` }], onSubmit: () => {} }); },
@@ -1912,7 +1924,8 @@ async function start() {
   checkUpdate();
   try {
     S.user = await store.init();
-    if (!S.user) { loginScreen(); return; }
+    if (!S.user) { loginScreen(sessionStorage.getItem('assdca_idle') ? 'Vous avez été déconnecté après 30 minutes d\'inactivité.' : undefined); sessionStorage.removeItem('assdca_idle'); return; }
+    if (!DEMO) GUARD.idle(30, () => { try { sessionStorage.setItem('assdca_idle', '1'); } catch (e) { /* rien */ } store.logout(); });
     await loadData();
     if (S.pending) return;
     if (S.route.name === 'demande' || S.route.name === 'demandes') { location.replace('#/'); S.route = parseRoute(); }

@@ -825,3 +825,4 @@ textarea.titlein{resize:none;field-sizing:content;line-height:1.25;font-family:M
 .btc.best{box-shadow:0 0 0 2px #E8590C}
 .spk{width:120px;height:28px;display:block}
 .rprev{max-height:60vh;overflow:auto;border-radius:10px}
+.gbar{display:flex;align-items:center;gap:10px;background:#FDECEA;color:#B42318;border:1px solid #F5C2BC;border-radius:10px;padding:10px 14px;margin:0 0 14px;font-size:13.5px}.gbar span{flex:1}.gbar .btn{flex:none}
