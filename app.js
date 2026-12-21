@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 29;
+const APP_VERSION = 30;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -657,21 +657,31 @@ function vCalendrier() {
 }
 
 /* ---------- Publications ---------- */
+// Publiées : rangées par année, la plus récente ouverte, du plus récent au plus ancien
+function pubByYear(list, item) {
+  const ys = [...new Set(list.map(p => (p.date || '').slice(0, 4) || '—'))];
+  const open = S.sel.pubY === '__' ? null : ys.includes(S.sel.pubY) ? S.sel.pubY : ys[0], LIM = 12;
+  return ys.map(y => {
+    const its = list.filter(p => ((p.date || '').slice(0, 4) || '—') === y), on = y === open, all = S.sel.pubMore === y;
+    return `<button class="pyear${on ? ' on' : ''}" data-a="pubYear" data-v="${y}" aria-expanded="${on}"><b>${y === '—' ? 'Sans date' : y}</b><span>${its.length}</span>${ic('right', 14)}</button>${on ? its.slice(0, all ? its.length : LIM).map(item).join('') + (its.length > LIM && !all ? `<button class="btn ghost sm" data-a="pubMore" data-v="${y}">Afficher les ${its.length - LIM} autres de ${y}</button>` : '') : ''}`;
+  }).join('');
+}
 function vPublications() {
   const f = S.filt;
   const ps = D().publications.filter(p => !f.marque || p.marque === f.marque);
   const cols = [['idee', ['idee']], ['redac', ['redac', 'revoir']], ['valid', ['valid']], ['prog', ['prog']], ['pub', ['pub']]];
   const card = p => `<div class="kc" draggable="${isCom()}" data-drag="${p.id}" data-a="openPub" data-id="${p.id}">${p.statut === 'revoir' ? pst('revoir') : ''}${p.statut === 'valid' ? `<span class="vby">${(p.approbations || []).length ? (p.approbations.length + ' approbation' + (p.approbations.length > 1 ? 's' : '') + ' · ') : ''}En attente : ${esc(pendingApprovers(p).map(id => pname(id).split(' ')[0]).join(', ') || approverNames(marque(p.marque)))}</span>` : ''}<b>${esc(p.titre)}</b><span class="cns">${(p.canaux || []).map(c => cchip(c, 18)).join('')}</span><div class="ln">${mchip(p.marque, 1)}<span style="display:flex;align-items:center;gap:6px">${p.redacteur ? av(p.redacteur, 20) : ''}<span class="${late(p) ? 'late' : ''}">${p.date ? fmtDs(p.date) + (p.heure ? ' ' + p.heure : '') : '—'}</span></span></div></div>`;
   const pubRecent = ps.filter(p => p.statut === 'pub').sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-  const kan = cols.map(([k, sts]) => { let items = ps.filter(p => sts.includes(p.statut)).sort((a, b) => (a.date || '9').localeCompare(b.date || '9')); const n = items.length; if (k === 'pub') items = pubRecent.slice(0, 8);
-    return `<section class="kcol" data-drop="${k}"><h3>${pst(k)}<span class="muted" style="font-weight:400">${n}</span></h3>${items.map(card).join('')}${k === 'pub' && n > 8 ? `<span class="muted" style="font-size:12.5px">et ${n - 8} plus anciennes</span>` : ''}${k === 'idee' && isCom() ? '<button class="btn ghost sm" data-a="newPub" data-st="idee">+ Idée</button>' : ''}</section>`; }).join('');
+  const kan = cols.map(([k, sts]) => { const items = ps.filter(p => sts.includes(p.statut)).sort((a, b) => (a.date || '9').localeCompare(b.date || '9')); const n = items.length;
+    return `<section class="kcol" data-drop="${k}"><h3>${pst(k)}<span class="muted" style="font-weight:400">${n}</span></h3>${k === 'pub' ? pubByYear(pubRecent, card) : items.map(card).join('')}${k === 'idee' && isCom() ? '<button class="btn ghost sm" data-a="newPub" data-st="idee">+ Idée</button>' : ''}</section>`; }).join('');
   const seg = S.sel.pseg || 'valid';
+  const mrow = p => `<a class="row rowlink" data-a="openPub" data-id="${p.id}">${dateBox(p.date)}<span class="t"><b>${esc(p.titre)}</b><small>${esc(marque(p.marque).nom)} · ${(p.canaux || []).map(k => CANAUX[k][0]).join(', ')}</small></span></a>`;
   const mlist = ps.filter(p => seg === 'redac' ? ['idee', 'redac', 'revoir'].includes(p.statut) : p.statut === seg).sort((a, b) => (a.date || '9').localeCompare(b.date || '9'));
   return shell(`
   <div class="pagehd"><div><h1>Publications</h1><p>Du brouillon à la mise en ligne, avec validation</p></div><button class="btn p" data-a="newPub">${ic('plus', 16)}Nouvelle publication</button></div>
   <div class="hd"><div class="chips">${[['', 'Toutes'], ...D().reglages.marques.map(m => [m.id, m.nom])].map(([v, l]) => `<button class="fchip${f.marque === v ? ' on' : ''}" data-a="fset" data-f="marque" data-v="${v}">${esc(l)}</button>`).join('')}</div><span class="muted hide-m" style="font-size:12.5px">Idée → En rédaction → À valider → Programmée → Publiée</span></div>
   <div class="kanban k5 hide-m">${kan}</div>
-  <div class="only-mb"><div class="seg">${[['redac', 'En cours'], ['valid', 'À valider'], ['prog', 'Programmées'], ['pub', 'Publiées']].map(([k, l]) => `<button class="${seg === k ? 'on' : ''}" data-a="pseg" data-v="${k}">${l}</button>`).join('')}</div><section class="card">${mlist.map(p => `<a class="row rowlink" data-a="openPub" data-id="${p.id}">${dateBox(p.date)}<span class="t"><b>${esc(p.titre)}</b><small>${esc(marque(p.marque).nom)} · ${(p.canaux || []).map(k => CANAUX[k][0]).join(', ')}</small></span></a>`).join('') || empty('Rien ici.')}</section></div>
+  <div class="only-mb"><div class="seg">${[['redac', 'En cours'], ['valid', 'À valider'], ['prog', 'Programmées'], ['pub', 'Publiées']].map(([k, l]) => `<button class="${seg === k ? 'on' : ''}" data-a="pseg" data-v="${k}">${l}</button>`).join('')}</div><section class="card">${seg === 'pub' ? (pubRecent.length ? pubByYear(pubRecent, mrow) : empty('Rien ici.')) : mlist.map(mrow).join('') || empty('Rien ici.')}</section></div>
   <p class="muted hide-m" style="margin:0;font-size:12.5px">Faites glisser une carte pour changer son étape. Une publication soumise passe « À valider » ; les approbateurs de la marque l'approuvent ou la renvoient « À revoir » avec un commentaire.</p>`, '<b>Publications</b>');
 }
 
@@ -2253,6 +2263,8 @@ const A = {
   calSel: el => { S.cal.sel = el.dataset.v; render(); },
   calMove: el => { const n = +el.dataset.v; if (!n) S.cal = { m: today().slice(0, 7), sel: today() }; else { const [y, m] = S.cal.m.split('-').map(Number); const d = new Date(y, m - 1 + n, 1); S.cal.m = isoDay(d).slice(0, 7); } render(); },
   pseg: el => { S.sel.pseg = el.dataset.v; render(); },
+  pubYear: el => { const y = el.dataset.v; S.sel.pubY = S.sel.pubY === y && el.classList.contains('on') ? '__' : y; S.sel.pubMore = null; render(); },
+  pubMore: el => { S.sel.pubMore = el.dataset.v; render(); },
   ptab: el => { S.sel.ptab = el.dataset.v; render(); },
   nlSec: el => { S.sel.nls = +el.dataset.v; render(); },
   openPub: el => { closeModal(); go('#/publication/' + PID(el)); },
