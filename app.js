@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 32;
+const APP_VERSION = 33;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -976,7 +976,7 @@ function followersCard() {
     return `<tr><td>${cchip(c.canal, 18)} ${esc(c.nom)}<br><small class="muted">${esc(marque(c.marque).nom)}</small></td><td><b>${nf(last.n)}</b></td><td>${dv(last.n, d30)}</td><td>${dv(last.n, dj)}</td><td class="hide-m">${spark}</td></tr>`;
   }).join('');
   if (!rows) return '';
-  return `<section class="card">${hd('Abonnés par Page')}<div class="tblw"><table class="tbl"><thead><tr><th>Page ou compte</th><th>Abonnés</th><th>30 derniers jours</th><th>Depuis janvier</th><th class="hide-m">6 derniers mois</th></tr></thead><tbody>${rows}</tbody></table></div><p class="muted" style="margin:0;font-size:12.5px">Relevé à chaque « Récupérer Facebook et Instagram ». Facebook fournit aussi l'historique de ses Pages sur 90 jours ; pour Instagram, l'historique se construit à partir du premier relevé.</p></section>`;
+  return `<section class="card">${hd('Abonnés par Page')}<div class="tblw"><table class="tbl"><thead><tr><th>Page ou compte</th><th>Abonnés</th><th>30 derniers jours</th><th>Depuis janvier</th><th class="hide-m">6 derniers mois</th></tr></thead><tbody>${rows}</tbody></table></div><p class="muted" style="margin:0;font-size:12.5px">Relevé à chaque mise à jour automatique. Facebook fournit aussi l'historique de ses Pages sur 90 jours ; pour Instagram, l'historique se construit à partir du premier relevé.</p></section>`;
 }
 /* Meilleurs moments pour publier : interactions moyennes par jour et par créneau */
 const SLOTS = [['Matin', 6, 11], ['Midi', 11, 14], ['Après-midi', 14, 18], ['Soir', 18, 24]];
@@ -1049,7 +1049,7 @@ function vStats() {
   const byMq = D().reglages.marques.map(m => ({ m, n: cur.ps.filter(p => p.marque === m.id).length })).filter(x => x.n);
   const k = (v, l, a, b, inv, acc) => kpi(v, l, cmpOk && b ? evoTxt(a, b, inv) + ` <span class="muted" style="font-weight:400">vs ${y0}${aDate ? ' à date' : ''}</span>` : '', '#1C1C68', '#475467', acc);
   return shell(`
-  <div class="pagehd"><div><h1>Statistiques ${y}</h1><p>${F.actif ? esc(statLabel()) + ' · ' : ''}bilan de l'année et comparaison avec ${y0}</p></div><div class="chips">${metaLinked() ? `<button class="btn" data-a="metaSync" title="${(D().reglages.meta || {}).derniere ? 'Dernière récupération : ' + new Date(D().reglages.meta.derniere).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : ''}">${ic('refresh', 15)}Récupérer Facebook et Instagram</button>` : ''}<a class="btn p" href="#/bilan">${ic('file', 15)}Bilan détaillé</a><select class="fsel" data-f="annee" aria-label="Année">${opts(years.map(x => [x, x]), y)}</select></div></div>
+  <div class="pagehd"><div><h1>Statistiques ${y}</h1><p>${F.actif ? esc(statLabel()) + ' · ' : ''}bilan de l'année et comparaison avec ${y0}</p></div><div class="chips">${metaLinked() ? `<span class="autosync" title="Les statistiques Facebook et Instagram se mettent à jour seules, au plus toutes les 6 heures">${ic('refresh', 14)}${S.metaRun ? 'Mise à jour en cours…' : (D().reglages.meta || {}).derniere ? 'Mis à jour automatiquement le ' + new Date(D().reglages.meta.derniere).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : 'Mise à jour automatique'}</span>` : ''}<a class="btn p" href="#/bilan">${ic('file', 15)}Bilan détaillé</a><select class="fsel" data-f="annee" aria-label="Année">${opts(years.map(x => [x, x]), y)}</select></div></div>
   ${filtres}
   <div class="kpis">${k(cur.n, 'publications parues', cur.n, old.n, 0, ['#2E5BBA', 'send'])}${k(nf(cur.portee), 'personnes touchées', cur.portee, old.portee, 0, ['#0E9384', 'users'])}${k(nf(cur.inter), 'interactions', cur.inter, old.inter, 0, ['#7A5AF8', 'chart'])}${F.actif ? k(pct1(cur.eng), 'taux d\'engagement', cur.eng, old.eng, 0, ['#E8590C', 'flag']) : k(cur.presse, 'retombées presse', cur.presse, old.presse, 0, ['#E8590C', 'news'])}</div>
   ${!cmpOk && old.n + cur.n ? `<div class="notice">${ic('alert', 18)}<span>${old.ok ? `${y} est incomplète dans l'application` : `${y0} est incomplète dans l'application (publications enregistrées à partir du ${fmtD(dataStart())})`} : les évolutions ne sont pas calculées. ${metaLinked() ? '<button class="btn sm" data-a="metaImport">Importer l\'historique sur 2 ou 3 ans</button>' : 'Importez l\'historique Facebook et Instagram pour comparer les années.'}</span></div>` : ''}
@@ -1367,7 +1367,7 @@ function bilanSections(view) {
   if (G.canaux.length) S1.push({ id: 'canaux', t: 'Par canal', h: tbl(['Canal', 'Publications', 'Personnes touchées', 'Part', 'Interactions', 'Engagement', 'Personnes par publication', ...(cmp ? ['Évolution des personnes'] : [])], G.canaux.slice().sort((a, b) => b.r - a.r).map(x => { const o = G0.canaux.find(c => c.k === x.k); return [`${cchip(x.k, 16)} ${CANAUX[x.k][0]}`, nf(x.n), x.r ? nf(x.r) : '—', pctOf(x.r, sum(G.canaux, z => z.r)), x.i ? nf(x.i) : '—', x.r ? pct1(x.i * 100 / x.r) : '—', x.n && x.r ? nf(x.r / x.n) : '—', ...(cmp ? [o ? evoCol(x.r, o.r, true) : 'nouveau'] : [])]; }), [1, 2, 3, 4, 5, 6, 7]) });
   // 7. Par format
   const fmt = groupBy(G.ps, p => pubFormat(p));
-  if (fmt.length) S1.push({ id: 'formats', t: 'Par format', h: tbl(['Format', 'Publications', 'Personnes par publication', 'Interactions par publication', 'Engagement'], fmt.map(x => [x.k === 'inconnu' ? 'Non déterminé' : FORMATS[x.k] || x.k, nf(x.n), nf(x.mr), nf(x.mi), pct1(x.eng)]), [1, 2, 3, 4]) + muted('Format relevé sur Facebook et Instagram, ou déduit des médias joints. « Non déterminé » : format précisé au prochain « Récupérer Facebook et Instagram ».') });
+  if (fmt.length) S1.push({ id: 'formats', t: 'Par format', h: tbl(['Format', 'Publications', 'Personnes par publication', 'Interactions par publication', 'Engagement'], fmt.map(x => [x.k === 'inconnu' ? 'Non déterminé' : FORMATS[x.k] || x.k, nf(x.n), nf(x.mr), nf(x.mi), pct1(x.eng)]), [1, 2, 3, 4]) + muted('Format relevé sur Facebook et Instagram, ou déduit des médias joints. « Non déterminé » : format précisé à la prochaine mise à jour automatique.') });
   // 8. Par thème
   const th = groupBy(G.ps, p => pubTheme(p).id), est = G.ps.filter(p => !p.theme).length;
   if (th.length) S1.push({ id: 'themes', t: 'Par thème', h: tbl(['Thème', 'Publications', 'Part', 'Personnes par publication', 'Interactions par publication', 'Engagement'], th.map(x => [esc(themeNom(x.k)), nf(x.n), pctOf(x.n, G.n), nf(x.mr), nf(x.mi), pct1(x.eng)]), [1, 2, 3, 4, 5]) + muted(`${est ? `Thème estimé d'après les mots-clés pour ${est} publication${est > 1 ? 's' : ''} sur ${G.n} ; il se choisit dans « Diffusion » sur chaque publication. ` : ''}Les mots-clés se règlent dans Paramètres › Thèmes.`) });
@@ -1376,14 +1376,14 @@ function bilanSections(view) {
   if (fr.length) S1.push({ id: 'facteurs', t: 'Ce qui fait réagir', h: tbl(['Facteur', 'Variante', 'Publications', 'Interactions par publication', 'Personnes par publication'], fr.flatMap(x => { const mx = Math.max(...x.g.map(y => y.mi)); return x.g.map((y, i) => [i ? '' : `<b>${x.nom}</b>`, y.k, nf(y.n), y.mi === mx ? `<b style="color:#067647">${nf(y.mi)}</b>` : nf(y.mi), nf(y.mr)]); }), [2, 3, 4]) + muted('En vert : la variante qui obtient le plus d\'interactions. Une corrélation n\'est pas une preuve : le sujet de la publication compte aussi.') });
   // 10. Vidéos et Reels
   const vids = G.ps.filter(p => /video|reel/.test(pubFormat(p)));
-  if (vids.length) { const vv = p => sum(Object.values(p.stats || {}), s => +(s || {}).vues || 0), dm = p => { const a = Object.values(p.stats || {}).map(s => (s || {}).dureeMoy).filter(x => x != null); return a.length ? Math.max(...a) : null; }; const withV = vids.filter(p => vv(p)); S1.push({ id: 'videos', t: 'Vidéos et Reels', h: `<p style="margin:0 0 6px">${vids.length} vidéo${vids.length > 1 ? 's' : ''} ou Reel${vids.length > 1 ? 's' : ''}${withV.length ? `, ${nf(sum(withV, vv))} vues au total` : ''}.</p>` + (withV.length ? tbl(['Date', 'Publication', 'Vues', 'Durée moyenne de visionnage', 'Interactions'], withV.sort((a, b) => vv(b) - vv(a)).slice(0, 10).map(p => [fmtD(p.date), esc(p.titre), nf(vv(p)), dm(p) != null ? dm(p) + ' s' : '—', nf(+p.interactions || 0)]), [2, 3, 4]) : muted('Les vues et la durée de visionnage s\'afficheront après le prochain « Récupérer Facebook et Instagram ».')) + muted('Meta ne fournit plus de taux de lecture complète ; la durée moyenne de visionnage en tient lieu.') }); }
+  if (vids.length) { const vv = p => sum(Object.values(p.stats || {}), s => +(s || {}).vues || 0), dm = p => { const a = Object.values(p.stats || {}).map(s => (s || {}).dureeMoy).filter(x => x != null); return a.length ? Math.max(...a) : null; }; const withV = vids.filter(p => vv(p)); S1.push({ id: 'videos', t: 'Vidéos et Reels', h: `<p style="margin:0 0 6px">${vids.length} vidéo${vids.length > 1 ? 's' : ''} ou Reel${vids.length > 1 ? 's' : ''}${withV.length ? `, ${nf(sum(withV, vv))} vues au total` : ''}.</p>` + (withV.length ? tbl(['Date', 'Publication', 'Vues', 'Durée moyenne de visionnage', 'Interactions'], withV.sort((a, b) => vv(b) - vv(a)).slice(0, 10).map(p => [fmtD(p.date), esc(p.titre), nf(vv(p)), dm(p) != null ? dm(p) + ' s' : '—', nf(+p.interactions || 0)]), [2, 3, 4]) : muted('Les vues et la durée de visionnage s\'afficheront après la prochaine mise à jour automatique.')) + muted('Meta ne fournit plus de taux de lecture complète ; la durée moyenne de visionnage en tient lieu.') }); }
   // 11. Abonnés
   const au = B.fiches.filter(f => f.ab.pts.length || f.ab.fx);
-  S1.push({ id: 'audience', t: 'Abonnés', h: au.length ? tbl(['Page ou compte', 'Début de période', 'Fin de période', 'Évolution', 'Nouveaux abonnés', 'Désabonnements'], au.map(f => [`${cchip(f.c.canal, 14)} ${esc(f.c.nom)}`, f.ab.deb != null ? nf(f.ab.deb) : '—', f.ab.last != null ? nf(f.ab.last) : '—', f.ab.gain != null ? `<b style="color:${f.ab.gain >= 0 ? '#067647' : '#B42318'}">${f.ab.gain > 0 ? '+' : ''}${nf(f.ab.gain)}</b>` : '—', f.ab.fx ? nf(f.ab.fx.plus) : '—', f.ab.fx && f.ab.fx.moins != null ? nf(f.ab.fx.moins) : '—']), [1, 2, 3, 4, 5]) + muted('Nouveaux abonnés et désabonnements : Facebook les fournit sur les 90 derniers jours, Instagram sur 28 jours et sans les désabonnements ; l\'historique s\'allonge à chaque relevé. Le profil des abonnés Instagram figure dans chaque fiche.') : `<p style="margin:0">Les abonnés s'afficheront après le prochain « Récupérer Facebook et Instagram ».</p>` });
+  S1.push({ id: 'audience', t: 'Abonnés', h: au.length ? tbl(['Page ou compte', 'Début de période', 'Fin de période', 'Évolution', 'Nouveaux abonnés', 'Désabonnements'], au.map(f => [`${cchip(f.c.canal, 14)} ${esc(f.c.nom)}`, f.ab.deb != null ? nf(f.ab.deb) : '—', f.ab.last != null ? nf(f.ab.last) : '—', f.ab.gain != null ? `<b style="color:${f.ab.gain >= 0 ? '#067647' : '#B42318'}">${f.ab.gain > 0 ? '+' : ''}${nf(f.ab.gain)}</b>` : '—', f.ab.fx ? nf(f.ab.fx.plus) : '—', f.ab.fx && f.ab.fx.moins != null ? nf(f.ab.fx.moins) : '—']), [1, 2, 3, 4, 5]) + muted('Nouveaux abonnés et désabonnements : Facebook les fournit sur les 90 derniers jours, Instagram sur 28 jours et sans les désabonnements ; l\'historique s\'allonge à chaque relevé. Le profil des abonnés Instagram figure dans chaque fiche.') : `<p style="margin:0">Les abonnés s'afficheront après la prochaine mise à jour automatique.</p>` });
   // 12. Clics et trafic
   const ck = B.fiches.map(f => ({ f, lien: (f.cur.det.clicsLien || {}).v, tot: (f.cur.det.clics || {}).v, pr: Object.entries(f.ab.profil || {}).filter(([k]) => k >= P.from.slice(0, 7) && k <= P.to.slice(0, 7)).reduce((a, [, v]) => ({ vues: a.vues + (+v.vues || 0), clics: a.clics + (+v.clics || 0) }), { vues: 0, clics: 0 }) })).filter(x => x.lien || x.tot || x.pr.vues || x.pr.clics);
   const nSites = G.ps.filter(p => /assdca\.fr|les-solidaires\.org|geosecours\.fr/.test(mainText(p))).length;
-  S1.push({ id: 'clics', t: 'Clics et trafic vers les sites', h: (ck.length ? tbl(['Page ou compte', 'Clics sur les liens', 'Clics au total', 'Visites du profil', 'Clics vers le site'], ck.map(x => [`${cchip(x.f.c.canal, 14)} ${esc(x.f.c.nom)}`, x.lien != null ? nf(x.lien) : '—', x.tot != null ? nf(x.tot) : '—', x.pr.vues ? nf(x.pr.vues) : '—', x.pr.clics ? nf(x.pr.clics) : '—']), [1, 2, 3, 4]) : `<p style="margin:0 0 6px">Les clics s'afficheront après le prochain « Récupérer Facebook et Instagram ».</p>`) + (nSites ? `<p style="margin:8px 0 0">${nSites} publication${nSites > 1 ? 's renvoyaient' : ' renvoyait'} vers assdca.fr, les-solidaires.org ou geosecours.fr.</p>` : '') + muted('Visites du profil et clics vers le site : comptes Instagram, relevés mois par mois à partir de décembre 2026.') });
+  S1.push({ id: 'clics', t: 'Clics et trafic vers les sites', h: (ck.length ? tbl(['Page ou compte', 'Clics sur les liens', 'Clics au total', 'Visites du profil', 'Clics vers le site'], ck.map(x => [`${cchip(x.f.c.canal, 14)} ${esc(x.f.c.nom)}`, x.lien != null ? nf(x.lien) : '—', x.tot != null ? nf(x.tot) : '—', x.pr.vues ? nf(x.pr.vues) : '—', x.pr.clics ? nf(x.pr.clics) : '—']), [1, 2, 3, 4]) : `<p style="margin:0 0 6px">Les clics s'afficheront après la prochaine mise à jour automatique.</p>`) + (nSites ? `<p style="margin:8px 0 0">${nSites} publication${nSites > 1 ? 's renvoyaient' : ' renvoyait'} vers assdca.fr, les-solidaires.org ou geosecours.fr.</p>` : '') + muted('Visites du profil et clics vers le site : comptes Instagram, relevés mois par mois à partir de décembre 2026.') });
   // 13. Classement des Pages
   const rk = B.fiches.filter(f => SOCIAL.includes(f.c.canal) && f.cur.n >= 3);
   if (rk.length >= 2) {
@@ -1826,12 +1826,20 @@ async function metaSync(quiet) {
 }
 // Import de l'historique : chaque post absent de l'application devient une publication « Publiée »
 const syncMsg = n => { const nv = S.metaNouv || 0; S.metaNouv = 0; return (n ? `Statistiques mises à jour pour ${n} publication${n > 1 ? 's' : ''}` : 'Statistiques à jour') + (nv ? ` · ${nv} nouvelle${nv > 1 ? 's' : ''} publication${nv > 1 ? 's' : ''} ajoutée${nv > 1 ? 's' : ''} depuis Facebook et Instagram` : ''); };
+// En arrière-plan, avec la connexion Facebook déjà active (jamais de passage par Facebook en cours de travail)
+function metaQuiet() {
+  if (S.metaRun || !Meta.on() || !metaLinked() || !isCom() || !Meta.tok()) return;
+  const last = (D().reglages.meta || {}).derniere;
+  if (last && Date.now() - new Date(last).getTime() < AUTO_GAP) return;
+  S.metaRun = true; if (S.route.name === 'stats') render();
+  metaSync(true).then(n => { S.metaRun = false; toast('Mise à jour automatique · ' + syncMsg(n)); render(); }).catch(() => { S.metaRun = false; if (S.route.name === 'stats') render(); });
+}
 // Appelée au démarrage : renvoie vrai si la page part vers Facebook pour renouveler la connexion
 function metaAuto() {
   if (!Meta.on() || !metaLinked() || !isCom() || !metaAutoOn()) return false;
   const last = (D().reglages.meta || {}).derniere;
   if (last && Date.now() - new Date(last).getTime() < AUTO_GAP) return false;
-  if (Meta.tok()) { metaSync(true).then(n => { toast('Mise à jour automatique · ' + syncMsg(n)); render(); }).catch(() => { /* nouvel essai à la prochaine ouverture */ }); return false; }
+  if (Meta.tok()) { metaQuiet(); return false; }
   if (Date.now() < (+lsg(AUTO_TRY) || 0) + AUTO_GAP) return false;
   lss(AUTO_TRY, String(Date.now()));
   sessionStorage.setItem(AUTO_GO, '1');
@@ -1965,7 +1973,7 @@ function metaCard() {
     <div class="kv"><span>Compte Facebook</span><b>${t ? '<span style="color:#067647">connecté sur cet appareil</span>' : 'non connecté'}</b></div>
     ${lp.map(l => `<div class="row">${cchip('facebook', 22)}<span class="t"><b>${esc(l.pageName)}</b><small>${esc(marque(l.marque).nom)}${l.igUser ? ' · Instagram @' + esc(l.igUser) : ' · pas d\'Instagram relié'}</small></span></div>`).join('') || '<p class="muted" style="margin:0;font-size:13px">Aucune Page reliée.</p>'}
     ${[['Historique importé', m.importe ? 'le ' + new Date(m.importe).toLocaleDateString('fr-FR') : 'non'], ['Récupération automatique', 'à l\'ouverture, au plus toutes les 6 h'], ['Dernière récupération', m.derniere ? new Date(m.derniere).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) + (m.par ? ' par ' + esc(m.par) : '') : '—']].map(([a, b]) => `<div class="kv"><span>${a}</span><b>${b}</b></div>`).join('')}
-    <div class="chips">${t ? `${isAdmin() ? `<button class="btn sm" data-a="metaPage">${lp.length ? 'Choisir les Pages' : 'Relier les Pages'}</button>` : ''}${lp.length ? `<button class="btn sm p" data-a="metaSync">${ic('refresh', 14)}Récupérer les statistiques</button>${isCom() ? `<button class="btn sm" data-a="metaImport">${ic('download', 14)}Importer l'historique</button>` : ''}` : ''}<button class="btn sm" data-a="metaDiag">Diagnostic</button><button class="btn sm" data-a="metaLogout">Déconnecter</button>` : `<button class="btn sm p" data-a="metaLogin">Connecter Facebook</button>`}</div>
+    <div class="chips">${t ? `${isAdmin() ? `<button class="btn sm" data-a="metaPage">${lp.length ? 'Choisir les Pages' : 'Relier les Pages'}</button>` : ''}${lp.length ? `<button class="btn sm p" data-a="metaSync">${ic('refresh', 14)}Mettre à jour maintenant</button>${isCom() ? `<button class="btn sm" data-a="metaImport">${ic('download', 14)}Importer l'historique</button>` : ''}` : ''}<button class="btn sm" data-a="metaDiag">Diagnostic</button><button class="btn sm" data-a="metaLogout">Déconnecter</button>` : `<button class="btn sm p" data-a="metaLogin">Connecter Facebook</button>`}</div>
     <p class="muted" style="margin:0;font-size:12.5px">Si une Page manque, reconnectez-vous et cochez-la dans la fenêtre Facebook (« Modifier l'accès »). TikTok reste à saisir à la main.</p></section>`;
 }
 
@@ -2546,7 +2554,8 @@ async function checkUpdate() {
   }
 }
 setInterval(checkUpdate, 300000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkUpdate(); if (S.data) metaQuiet(); } });
+setInterval(() => { if (S.data && !document.hidden) metaQuiet(); }, 15 * 60000);
 
 /* ---------- Écrans d'accueil ---------- */
 function loginScreen(err) {
