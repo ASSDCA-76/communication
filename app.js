@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 28;
+const APP_VERSION = 29;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -1802,12 +1802,20 @@ async function metaSync(quiet) {
     mergeFollowers(d, snaps);
     mergePageStats(d, pst);
   }, `a récupéré les statistiques Facebook et Instagram (${res.length} publication${res.length > 1 ? 's' : ''})`, { lenient: true });
+  S.metaNouv = (await importPosts(fb, ig, true)).n;
   return res.length;
 }
 // Import de l'historique : chaque post absent de l'application devient une publication « Publiée »
+const syncMsg = n => { const nv = S.metaNouv || 0; S.metaNouv = 0; return (n ? `Statistiques mises à jour pour ${n} publication${n > 1 ? 's' : ''}` : 'Statistiques à jour') + (nv ? ` · ${nv} nouvelle${nv > 1 ? 's' : ''} publication${nv > 1 ? 's' : ''} ajoutée${nv > 1 ? 's' : ''} depuis Facebook et Instagram` : ''); };
 async function metaImport(years = 1) {
   const { fb, ig } = await fetchAll(366 * years);
-  const pubs = D().publications;
+  return importPosts(fb, ig);
+}
+// Crée une publication « Publiée » pour chaque post absent de l'application (postés directement sur Facebook ou Instagram)
+async function importPosts(fb, ig, auto) {
+  const pubs = D().publications, ign = new Set(((D().reglages.meta || {}).ignores) || []);
+  if (auto) { const m = D().reglages.meta || {}, ref = m.importe, since = ref ? new Date(ref).getTime() - 3 * 864e5 : Date.now() - 60 * 864e5; fb = fb.filter(x => new Date(x.date).getTime() >= since); ig = ig.filter(x => new Date(x.date).getTime() >= since); }
+  fb = fb.filter(x => !ign.has(x.id)); ig = ig.filter(x => !ign.has(x.id));
   const known = new Set();
   const hm = iso => { const t = new Date(iso); return `${pad(t.getHours())}:${pad(t.getMinutes())}`; };
   const clean = t => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 120);
@@ -1917,7 +1925,7 @@ const metaActions = {
   metaLogout: () => { Meta.logout(); render(); toast('Facebook déconnecté de cet appareil'); },
   metaPage: () => act(async () => { try { await choosePage(); } catch (e) { throw metaErr(e); } }, 'Pages Facebook enregistrées'),
   metaImport: () => { if (!Meta.tok()) { Meta.login(); return; } openForm({ title: 'Importer l\'historique Facebook et Instagram', submit: 'Importer', fields: [{ n: 'y', l: 'Période', t: 'select', o: [['1', '12 derniers mois'], ['2', '2 dernières années'], ['3', '3 dernières années']], full: 1 }, { n: 'x', t: 'info', html: '<p class="muted" style="margin:0;font-size:13px">Les posts déjà présents dans l\'application ne seront pas dupliqués. Facebook ne fournit plus toujours le nombre de personnes touchées pour les posts de plus de deux ans : seules les interactions remontent alors.</p>' }], values: { y: '2' }, onSubmit: v => act(async () => { try { S.metaRes = (await metaImport(+v.y)).n; } catch (e) { throw metaErr(e); } }).then(() => { if (S.metaRes != null) toast(S.metaRes ? `${S.metaRes} publication${S.metaRes > 1 ? 's importées' : ' importée'}, rangées dans la marque de leur Page` : 'Rien à importer : tout est déjà dans l\'application.'); S.metaRes = null; }) }); },
-  metaSync: () => { if (!Meta.tok()) { Meta.login(); return; } act(async () => { try { const n = await metaSync(); S.metaRes = n; } catch (e) { throw metaErr(e); } }, '').then(() => { if (S.metaRes != null) toast(S.metaRes ? `Statistiques mises à jour pour ${S.metaRes} publication${S.metaRes > 1 ? 's' : ''}` : 'Aucune publication parue n\'a été retrouvée sur Facebook ou Instagram : ajoutez le lien du post dans la fiche.'); S.metaRes = null; }); }
+  metaSync: () => { if (!Meta.tok()) { Meta.login(); return; } act(async () => { try { const n = await metaSync(); S.metaRes = n; } catch (e) { throw metaErr(e); } }, '').then(() => { if (S.metaRes != null) toast(syncMsg(S.metaRes)); S.metaRes = null; }); }
 };
 function metaCard() {
   if (!Meta.on()) return '';
@@ -2292,7 +2300,7 @@ const A = {
   donePub: el => { const p = pubById(PID(el)); editPub(p.id, x => { x.statut = 'pub'; if (!x.date) x.date = today(); }, `a marqué « ${p.titre} » comme publiée`, 'Publiée : pensez à saisir les résultats dans quelques jours'); },
   backPub: el => { const p = pubById(PID(el)); if (p.fb && p.fb.id && p.statut === 'prog' && !confirm('Cette publication est programmée sur Facebook. Elle va être retirée de Facebook si vous êtes connecté ; sinon supprimez-la dans Meta Business Suite. Continuer ?')) return; fbUnschedule(p).then(ok => editPub(p.id, x => { const was = x.statut; x.statut = 'redac'; x.approbations = []; if (was !== 'pub') delete x.fb; }, `a repassé « ${p.titre} » en rédaction`, p.fb && p.fb.id && !ok ? 'Repassée en rédaction : pensez à supprimer le post programmé dans Meta Business Suite' : 'Repassée en rédaction')); },
   resPub: el => { const p = pubById(PID(el)); const auto = Object.entries(p.stats || {}).map(([k, v]) => `${CANAUX[k][0]} : ${(+v.portee || 0).toLocaleString('fr-FR')} personnes, ${(+v.interactions || 0).toLocaleString('fr-FR')} interactions (récupéré le ${fmtD(v.maj)})`).join('<br>'); openForm({ title: 'Résultats de la publication', fields: [...(auto ? [{ n: 'a', t: 'info', html: `<p style="margin:0;font-size:13px"><b>Récupéré automatiquement</b><br>${auto}</p>` }] : []), { n: 'portee', l: auto ? 'Personnes touchées sur les autres canaux (TikTok, site…)' : 'Personnes touchées (couverture)', t: 'number' }, { n: 'interactions', l: 'Interactions (réactions, commentaires, partages, clics)', t: 'number' }, { n: 'x', t: 'info', html: '<p class="muted" style="margin:0;font-size:13px">Pour les canaux non reliés : chiffres à relever dans TikTok, LinkedIn ou sur le site, quelques jours après la publication.</p>' }], values: p.manuel || {}, onSubmit: v => editPub(p.id, x => { x.manuel = { portee: v.portee, interactions: v.interactions }; recalcPub(x); }, `a saisi les résultats de « ${p.titre} »`, 'Résultats enregistrés') }); },
-  delPub: el => { const p = pubById(PID(el)); if (confirm('Supprimer la publication « ' + p.titre + ' » ?')) act(async () => { if (p.fb && p.fb.id && p.statut === 'prog' && !(await fbUnschedule(p))) toast('Pensez à supprimer aussi le post programmé dans Meta Business Suite.', true); await mutate(d => { d.publications = d.publications.filter(x => x.id !== p.id); }, `a supprimé la publication « ${p.titre} »`); go('#/publications'); }, 'Publication supprimée'); },
+  delPub: el => { const p = pubById(PID(el)); if (confirm('Supprimer la publication « ' + p.titre + ' » ?')) act(async () => { if (p.fb && p.fb.id && p.statut === 'prog' && !(await fbUnschedule(p))) toast('Pensez à supprimer aussi le post programmé dans Meta Business Suite.', true); await mutate(d => { d.publications = d.publications.filter(x => x.id !== p.id); const ids = Object.values(p.postIds || {}); if (ids.length) { d.reglages.meta = d.reglages.meta || {}; d.reglages.meta.ignores = ((d.reglages.meta.ignores || []).concat(ids)).slice(-500); } }, `a supprimé la publication « ${p.titre} »`); go('#/publications'); }, 'Publication supprimée'); },
   pubCanaux: el => { const p = pubById(PID(el)); openForm({ title: 'Où publier', fields: [{ n: 'cibles', l: 'Pages, comptes et supports (Ctrl ou appui long pour en choisir plusieurs)', t: 'multi', o: cibleOpts(), full: 1, req: 1 }], values: { cibles: pubCibles(p) }, onSubmit: v => editPub(p.id, x => { x.cibles = v.cibles; x.canaux = canauxOf(v.cibles); x.textes = x.textes || {}; const src = Object.values(x.textes).find(t => t) || ''; x.canaux.forEach(k => { if (x.textes[k] == null) x.textes[k] = src; }); }, `a changé la diffusion de « ${p.titre} »`) }); },
   editPubMeta: el => { const p = pubById(PID(el)); openForm({ title: 'Diffusion', fields: [{ n: 'marque', l: 'Marque', t: 'select', o: D().reglages.marques.map(m => [m.id, m.nom]) }, { n: 'redacteur', l: 'Rédaction', t: 'select', html: personOpts(p.redacteur, 'Non attribuée') }, { n: 'date', l: 'Date', t: 'date' }, { n: 'heure', l: 'Heure', t: 'time' }, { n: 'campagne', l: 'Campagne', t: 'select', html: campOpts(p.campagne) }, { n: 'theme', l: 'Thème', t: 'select', o: [['', 'Automatique (selon le texte)'], ...D().reglages.themes.map(t => [t.id, t.nom])] }, { n: 'cout', l: 'Coût (€), ex. publicité sponsorisée', t: 'number' }, ...((p.canaux || []).includes('facebook') ? [{ n: 'lfb', l: 'Lien du post Facebook (une fois publié)', t: 'url', full: 1 }] : []), ...((p.canaux || []).includes('instagram') ? [{ n: 'lig', l: 'Lien du post Instagram (une fois publié)', t: 'url', full: 1 }] : [])], values: Object.assign({}, p, { lfb: (p.liens || {}).facebook || '', lig: (p.liens || {}).instagram || '' }), onSubmit: v => editPub(p.id, x => { const { lfb, lig, ...rest } = v; Object.assign(x, rest); x.liens = x.liens || {}; if (lfb !== undefined) x.liens.facebook = lfb; if (lig !== undefined) x.liens.instagram = lig; }, `a modifié la diffusion de « ${p.titre} »`, 'Enregistré') }); },
   copyFrom: el => { const p = pubById(PID(el)), tab = curTab(p); const src = (p.canaux || []).filter(k => k !== tab && ((p.textes || {})[k] || '').trim()); if (!src.length) { toast('Aucun autre canal n\'a encore de texte.', true); return; } openForm({ title: 'Reprendre le texte d\'un autre canal', submit: 'Reprendre', fields: [{ n: 'src', l: 'Canal', t: 'select', o: src.map(k => [k, CANAUX[k][0]]) }], onSubmit: v => editPub(p.id, x => { x.textes[tab] = x.textes[v.src]; }) }); },
@@ -2543,7 +2551,7 @@ async function start() {
     if (S.route.name === 'demande' || S.route.name === 'demandes') { location.replace('#/'); S.route = parseRoute(); }
     render();
     if (S.metaMsg) toast(S.metaMsg, true);
-    if (S.metaJust) { S.metaJust = false; act(async () => { try { if (!linkedPages().length) await choosePage(); if (linkedPages().length) S.metaRes = await metaSync(); } catch (e) { throw metaErr(e); } }).then(() => { if (S.metaRes != null) toast(`Facebook connecté : statistiques mises à jour pour ${S.metaRes} publication${S.metaRes > 1 ? 's' : ''}`); S.metaRes = null; }); }
+    if (S.metaJust) { S.metaJust = false; act(async () => { try { if (!linkedPages().length) await choosePage(); if (linkedPages().length) S.metaRes = await metaSync(); } catch (e) { throw metaErr(e); } }).then(() => { if (S.metaRes != null) toast('Facebook connecté · ' + syncMsg(S.metaRes)); S.metaRes = null; }); }
     store.listProjets().then(l => { S.projets = l; }).catch(() => { S.projets = []; });
     if (!DEMO) store.backup({ date: new Date().toISOString(), par: S.user.nom, data: S.data }).catch(() => { /* au prochain passage */ });
   } catch (e) {
