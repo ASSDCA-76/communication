@@ -853,3 +853,9 @@ textarea.titlein{resize:none;field-sizing:content;line-height:1.25;font-family:M
 .ptabs button.on{background:var(--navy);color:#fff;border-color:var(--navy)}
 .pbad{background:#B42318;color:#fff;border-radius:999px;font-size:11px;min-width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;padding:0 5px}
 .pgrid{display:flex;flex-direction:column;gap:16px;max-width:880px}
+
+.gbar{flex-wrap:wrap}.gbar span{min-width:200px}
+.gbar.info{background:#E8E8F3;color:var(--navy);border-color:#C9C9E2}
+.dot-e{flex:none;width:11px;height:11px;border-radius:50%}.dot-e.v{background:#079455}.dot-e.o{background:#DC6803}.dot-e.r{background:#D92D20}
+.etat{flex:none;font-size:12px;font-weight:700}.etat.v{color:#067647}.etat.o{color:#B54708}.etat.r{color:#B42318}
+.cause{display:block;margin-top:2px}.cause.o{color:#B54708}.cause.r{color:#B42318}
