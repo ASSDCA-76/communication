@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 35.1;
+const APP_VERSION = 35.2;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -320,7 +320,11 @@ const GraphStore = {
     const it = await this.gf(base, { nullOn404: true, quiet: true });
     if (!it) return null;
     if (it.eTag === etag) return { etag };
-    return { etag: it.eTag, data: await (await this.gf(`/drives/${this.driveId}/items/${it.id}/content`, { raw: true, quiet: true })).json() };
+    // Comme pour les données de l'application : adresse directe du fichier, que le navigateur a le droit de lire
+    const dl = it['@microsoft.graph.downloadUrl'];
+    const r = dl ? await fetch(dl, { cache: 'no-store' }) : await this.gf(`/drives/${this.driveId}/items/${it.id}/content`, { raw: true, quiet: true });
+    if (!r.ok) throw { code: r.status };
+    return { etag: it.eTag, data: await r.json() };
   },
   // Autorise le programme du relais (identifiant fixe de config.js) à écrire dans le seul dossier « Relais »
   async relayDossier() { return this.gf(`/drives/${this.driveId}/items/${this.rootId}:/Relais`, { nullOn404: true }); },
@@ -1943,8 +1947,8 @@ async function relayApply(r) {
 async function relayQuiet() {
   if (S.relRun || S.metaRun || !metaLinked() || !isCom() || editing()) return false;
   S.relRun = true;
-  try { const f = await store.relay(S.relTag); if (!f) return false; if (!f.data) return true; const n = await relayApply(f.data); S.relTag = f.etag; if (n != null) { const nv = S.metaNouv || 0; S.metaNouv = 0; render(); if (nv) toast(`${nv} nouvelle${nv > 1 ? 's' : ''} publication${nv > 1 ? 's' : ''} ajoutée${nv > 1 ? 's' : ''} depuis Facebook et Instagram`); } return true; }
-  catch (e) { console.warn('[relais]', e && (e.code || e.message)); return false; }
+  try { const f = await store.relay(S.relTag); S.relErr = ''; if (!f) return false; if (!f.data) return true; const n = await relayApply(f.data); S.relTag = f.etag; if (n != null) { const nv = S.metaNouv || 0; S.metaNouv = 0; render(); if (nv) toast(`${nv} nouvelle${nv > 1 ? 's' : ''} publication${nv > 1 ? 's' : ''} ajoutée${nv > 1 ? 's' : ''} depuis Facebook et Instagram`); } return true; }
+  catch (e) { console.warn('[relais]', e && (e.code || e.message)); S.relErr = String((e && (e.code || e.message)) || 'inconnue').slice(0, 80); if (isAdmin() && S.route.name === 'parametres' && !editing()) render(); return false; }
   finally { S.relRun = false; }
 }
 const autoMaj = () => relayQuiet().then(() => metaQuiet());
@@ -2150,6 +2154,20 @@ const metaActions = {
   metaImport: () => { if (!Meta.tok()) { Meta.login(); return; } openForm({ title: 'Importer l\'historique Facebook et Instagram', submit: 'Importer', fields: [{ n: 'y', l: 'Période', t: 'select', o: [['1', '12 derniers mois'], ['2', '2 dernières années'], ['3', '3 dernières années']], full: 1 }, { n: 'x', t: 'info', html: '<p class="muted" style="margin:0;font-size:13px">Les posts déjà présents dans l\'application ne seront pas dupliqués. Facebook ne fournit plus toujours le nombre de personnes touchées pour les posts de plus de deux ans : seules les interactions remontent alors.</p>' }], values: { y: '2' }, onSubmit: v => act(async () => { try { S.metaRes = (await metaImport(+v.y)).n; } catch (e) { throw metaErr(e); } }).then(() => { if (S.metaRes != null) toast(S.metaRes ? `${S.metaRes} publication${S.metaRes > 1 ? 's importées' : ' importée'}, rangées dans la marque de leur Page` : 'Rien à importer : tout est déjà dans l\'application.'); S.metaRes = null; }) }); },
   metaSync: () => { if (!Meta.tok()) { Meta.login(); return; } act(async () => { try { const n = await metaSync(); S.metaRes = n; } catch (e) { throw metaErr(e); } }, '').then(() => { if (S.metaRes != null) toast(syncMsg(S.metaRes)); S.metaRes = null; }); }
 };
+// État de l'autorisation du relais, demandé à SharePoint : il reste exact après un rechargement
+function relaisVerif() {
+  if (S.relOuv != null || S.relVerif || !isAdmin() || !CFG.relaisAppId) return;
+  S.relVerif = true;
+  store.relayOuvert().then(v => { S.relOuv = !!v; }).catch(() => { S.relOuv = false; }).then(() => { S.relVerif = false; if (S.route.name === 'parametres' && !editing()) render(); });
+}
+function relaisNote(m) {
+  if (!isAdmin() || !CFG.relaisAppId || (m.relais && !S.relErr)) return '';
+  relaisVerif();
+  const note = (i, t, b = '') => `<div class="gbar info note" role="note" style="margin:4px 0">${ic(i, 16)}<span>${t}</span>${b}</div>`;
+  if (S.relErr) return note('alert', `<b>Données du relais illisibles</b> (code ${esc(S.relErr)}) : nouvel essai dans 15 minutes.`);
+  if (S.relOuv == null) return note('refresh', 'Vérification du relais…');
+  return S.relOuv ? note('check', '<b>Relais autorisé.</b> Les données arrivent après son premier passage.') : note('alert', '<b>Relais à autoriser</b> : il pourra déposer les publications et les statistiques dans le dossier SharePoint « Relais », et nulle part ailleurs.', '<button class="btn sm p" data-a="relaisOuvrir">Autoriser le relais</button>');
+}
 function metaCard() {
   if (!Meta.on()) return '';
   const m = D().reglages.meta || {}, t = Meta.tok(), lp = linkedPages();
@@ -2158,7 +2176,7 @@ function metaCard() {
     ${accList().map(a => `<div class="row"><span class="dot-e ${a.niv}" role="img" aria-label="${{ v: 'À jour', o: 'À surveiller', r: 'En panne' }[a.niv]}"></span>${cchip(a.canal, 22)}<span class="t"><b>${esc(a.nom)}</b><small>${esc(marque(a.marque).nom)} · ${a.ok ? 'mis à jour le ' + quand(a.ok) : 'jamais mis à jour'}</small>${a.cause ? `<small class="cause ${a.niv}">${esc(a.cause)}</small>` : ''}</span><span class="etat ${a.niv}">${{ v: 'À jour', o: 'À surveiller', r: 'Plus de 3 jours' }[a.niv]}</span></div>`).join('') || '<p class="muted" style="margin:0;font-size:13px">Aucune Page reliée.</p>'}
     ${[['Historique importé', m.importe ? 'le ' + new Date(m.importe).toLocaleDateString('fr-FR') : 'non'], ['Récupération automatique', relaisOn() ? '<span style="color:#067647">par le relais, quatre fois par jour</span>' : m.relais ? '<span style="color:#B42318">relais arrêté depuis le ' + quand(m.relais) + '</span>' : 'toutes les 6 h, tant que Facebook est connecté'], ['Dernière récupération', m.derniere ? new Date(m.derniere).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) + (m.par ? ' par ' + esc(m.par) : '') : '—']].map(([a, b]) => `<div class="kv"><span>${a}</span><b>${b}</b></div>`).join('')}
     ${relaisOn() ? '<p class="muted" style="margin:0;font-size:13px">Les publications et les statistiques arrivent toutes seules. La connexion à Facebook ne sert plus qu\'à programmer une publication ou à importer des photos.</p>' : ''}
-    ${isAdmin() && CFG.relaisAppId && !m.relais ? `<div class="gbar info note" role="note" style="margin:4px 0">${ic(S.relOuv ? 'check' : 'alert', 16)}<span>${S.relOuv ? '<b>Relais autorisé.</b> Les données arriveront après son premier passage.' : '<b>Relais à autoriser</b> : il pourra déposer les publications et les statistiques dans le dossier SharePoint « Relais », et nulle part ailleurs.'}</span>${S.relOuv ? '' : '<button class="btn sm p" data-a="relaisOuvrir">Autoriser le relais</button>'}</div>` : ''}
+    ${relaisNote(m)}
     <div class="chips">${t ? `${isAdmin() ? `<button class="btn sm" data-a="metaPage">${lp.length ? 'Choisir les Pages' : 'Relier les Pages'}</button>` : ''}${lp.length ? `<button class="btn sm p" data-a="metaSync">${ic('refresh', 14)}Mettre à jour maintenant</button>${isCom() ? `<button class="btn sm" data-a="metaImport">${ic('download', 14)}Importer l'historique</button>` : ''}` : ''}<button class="btn sm" data-a="metaDiag">Diagnostic</button><button class="btn sm" data-a="metaLogout">Déconnecter</button>` : `<button class="btn sm p" data-a="metaLogin">Connecter Facebook</button>`}${lp.length ? `<button class="btn sm" data-a="pubLien">${ic('link', 14)}Ajouter un post par lien</button>` : ''}</div>
     <p class="muted" style="margin:0;font-size:12.5px">Si une Page manque, reconnectez-vous et cochez-la dans la fenêtre Facebook (« Modifier l'accès »). TikTok reste à saisir à la main.</p></section>`;
 }
