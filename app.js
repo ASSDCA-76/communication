@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 35.2;
+const APP_VERSION = 35.3;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -155,6 +155,8 @@ const DemoStore = {
     return { itemId: 'd' + uid(), name: file.name, webUrl: url, thumb: url, size: file.size, mime: file.type };
   },
   async thumb(m) { return m.thumb || ''; },
+  async direct(m) { return m.webUrl && m.webUrl.startsWith('data:') ? m.webUrl : ''; },
+  async grand(m) { return m.thumb || ''; },
   async listProjets() { return [{ id: 'demo1', nom: '2026-001 Ecole de secourisme' }, { id: 'demo2', nom: '2026-002 Ressourcerie d\'Envermeu' }]; },
   async sendMail(to) { DemoStore.sent = (DemoStore.sent || []).concat([to]); },
   async blob(m) { if (!m.webUrl || !m.webUrl.startsWith('data:')) return null; return (await fetch(m.webUrl)).blob(); },
@@ -292,7 +294,16 @@ const GraphStore = {
     if (!it || !it.id) throw { msg: 'Le fichier n\'a pas pu être enregistré dans SharePoint.' };
     return { itemId: it.id, name: it.name, webUrl: it.webUrl, size: it.size, mime: file.type };
   },
-  async blob(m) { if (!m.itemId) return null; const r = await this.gf(`/drives/${this.driveId}/items/${m.itemId}/content`, { raw: true }); return r.blob(); },
+  async blob(m) {
+    if (!m.itemId) return null;
+    const dl = await this.direct(m).catch(() => '');
+    if (dl) { try { const d = await fetch(dl, { cache: 'no-store' }); if (d.ok) return await d.blob(); } catch (e) { /* autre chemin ci-dessous */ } }
+    const r = await this.gf(`/drives/${this.driveId}/items/${m.itemId}/content`, { raw: true });
+    return r.blob();
+  },
+  // Adresse directe et temporaire du fichier d'origine
+  async direct(m) { if (!m.itemId) return ''; const it = await this.gf(`/drives/${this.driveId}/items/${m.itemId}`, { nullOn404: true }); return (it && it['@microsoft.graph.downloadUrl']) || ''; },
+  async grand(m) { if (!m.itemId) return ''; const t = await this.gf(`/drives/${this.driveId}/items/${m.itemId}/thumbnails/0/large`, { nullOn404: true }); return (t && t.url) || ''; },
   // Projets du suivi des projets (même bibliothèque SharePoint) : un dossier par projet
   async listProjets() { if (!CFG.projetsDossier) return []; const r = await this.gf(`/drives/${this.driveId}/root:/${this.enc(CFG.projetsDossier)}:/children?$select=id,name,folder&$top=999`); return (r.value || []).filter(x => x.folder).map(x => ({ id: x.id, nom: x.name })).sort((a, b) => a.nom.localeCompare(b.nom, 'fr')); },
   async thumb(m) {
@@ -504,6 +515,33 @@ function hydrateThumbs() {
     (m.type === 'logo' && !DEMO ? store.blob(m).then(b => b ? URL.createObjectURL(b) : store.thumb(m)) : store.thumb(m)).then(u => { thumbs.set(id, u || ''); document.querySelectorAll(`[data-th="${id}"]`).forEach(x => { if (u) { x.style.backgroundImage = `url("${u}")`; x.classList.add('has'); } }); }).catch(() => {});
   });
 }
+/* Aperçu d'une publication : image d'origine, entière ; à défaut, grande vignette */
+const fulls = new Map();
+function hydrateFulls() {
+  document.querySelectorAll('[data-full]').forEach(async el => {
+    const id = el.dataset.full, m = D().medias.find(x => x.id === id);
+    if (!m) return;
+    const show = url => new Promise((ok, ko) => {
+      const im = new Image();
+      im.alt = m.titre || m.name || '';
+      im.onload = () => ok(im); im.onerror = ko; im.src = url;
+    });
+    const c = fulls.get(id);
+    if (c) el.style.aspectRatio = c.ratio;
+    for (const src of [() => c && Date.now() - c.le < 30 * 60000 ? c.url : '', () => store.direct(m), () => store.grand(m)]) {
+      try {
+        const url = await src();
+        if (!url) continue;
+        const im = await show(url);
+        fulls.set(id, { url, ratio: im.naturalWidth + ' / ' + im.naturalHeight, le: c && c.url === url ? c.le : Date.now() });
+        el.style.aspectRatio = ''; el.classList.add('has'); el.replaceChildren(im);
+        return;
+      } catch (e) { /* source suivante */ }
+    }
+    el.style.aspectRatio = ''; el.classList.add('ko'); el.textContent = 'La photo ne peut pas être affichée : vérifiez qu\'elle est toujours dans la médiathèque.';
+  });
+}
+const mfull = m => m.type === 'video' || m.type === 'document' ? mthumb(m, 220, 'flat') : `<div class="mfull" data-full="${m.id}">Chargement de la photo…</div>`;
 const mthumb = (m, h = 110, cls = '') => { const mq = marque(m.marque); return `<div class="mth ${cls}" data-th="${m.id}" style="height:${h}px;background-color:${mq.couleur}"><span class="mi">${ic(m.type === 'video' ? 'video' : m.type === 'document' ? 'file' : 'image', 20)}</span><span class="ml">${esc(m.titre || m.name)}</span></div>`; };
 
 /* ---------- Coquille ---------- */
@@ -743,7 +781,7 @@ function vPublication() {
   }
   if (p.statut === 'valid') actions = (canValidate(p) ? `<button class="btn p" data-a="validPub" data-id="${p.id}">${ic('check', 15)}Approuver</button><button class="btn" data-a="refusePub" data-id="${p.id}">Renvoyer avec un commentaire</button>` : '') + (pend.length || !approvers(mq).length ? `<span class="pill" style="color:#B54708;background:#FEF0E1">En attente de ${esc(pend.length ? pend.map(pname).join(mq.regle === 'tous' ? ', ' : ' ou ') : validateur)}</span>` : '');
   const appr = (p.approbations || []).map(a => `<div class="kv"><span>${ic('check', 13)} ${esc(a.nom)}</span><b>${fmtD(a.le)}</b></div>`).join('');
-  const preview = tab ? `<div class="fbp"><div class="fbh"><span class="fba" style="background:${mq.couleur}">${esc(initials(compteName(p, tab).replace(/^@/, '') || mq.nom))}</span><span><b>${esc(compteName(p, tab) || mq.nom)}</b><small>${p.date ? fmtLong(p.date) + (p.heure ? ' à ' + p.heure : '') : 'date à définir'} · ${CANAUX[tab][0]}</small></span></div><p>${esc(txt || 'Le texte apparaîtra ici.').replace(/\n/g, '<br>')}</p>${medias[0] ? mthumb(medias[0], 220, 'flat') : ''}</div>` : '';
+  const preview = tab ? `<div class="fbp"><div class="fbh"><span class="fba" style="background:${mq.couleur}">${esc(initials(compteName(p, tab).replace(/^@/, '') || mq.nom))}</span><span><b>${esc(compteName(p, tab) || mq.nom)}</b><small>${p.date ? fmtLong(p.date) + (p.heure ? ' à ' + p.heure : '') : 'date à définir'} · ${CANAUX[tab][0]}</small></span></div><p>${esc(txt || 'Le texte apparaîtra ici.').replace(/\n/g, '<br>')}</p>${medias[0] ? mfull(medias[0]) : ''}</div>` : '';
   return shell(`
   <div class="pgrid3">
     <section class="card">
@@ -2007,11 +2045,20 @@ function fbCheck(p) {
   if (t > now + 30 * 864e5) return 'Date à plus de 30 jours : Facebook refuse. Validez de nouveau dans les 30 jours avant la date.';
   return 'ok';
 }
-async function fbScheduleOne(p, page) {
+const fbImage = p => (p.medias || []).map(id => D().medias.find(m => m.id === id)).find(m => m && m.type !== 'video' && m.type !== 'document');
+/* Lit la photo avant tout envoi : si elle est illisible, rien ne part sur Facebook */
+async function fbBlob(p) {
+  const img = fbImage(p);
+  if (!img) return null;
+  let blob = null;
+  try { blob = await store.blob(img); } catch (e) { blob = null; }
+  if (!blob || !blob.size) throw { msg: `Rien n'a été envoyé à Facebook : la photo « ${img.titre || img.name} » n'a pas pu être lue. Réessayez, ou remplacez la photo.` };
+  return blob;
+}
+async function fbScheduleOne(p, page, blob) {
   const when = Math.floor(fbWhen(p).getTime() / 1000);
   const msg = p.textes.facebook;
-  const img = (p.medias || []).map(id => D().medias.find(m => m.id === id)).find(m => m && m.type !== 'video' && m.type !== 'document');
-  let blob = null; if (img) { try { blob = await store.blob(img); } catch (e) { blob = null; } }
+  const img = fbImage(p);
   const fd = new FormData();
   fd.append('access_token', page.access_token); fd.append('published', 'false'); fd.append('scheduled_publish_time', String(when));
   let url;
@@ -2024,8 +2071,9 @@ async function fbScheduleOne(p, page) {
 }
 async function fbSchedule(p) {
   const targets = fbTargets(p);
+  const blob = await fbBlob(p);
   const posts = [];
-  for (const t of targets) posts.push(await fbScheduleOne(p, await pageById(t.pageId)));
+  for (const t of targets) posts.push(await fbScheduleOne(p, await pageById(t.pageId), blob));
   return { id: posts[0].id, posts, pour: fbWhen(p).toISOString(), le: new Date().toISOString(), par: S.user.nom, image: posts.some(x => x.image) };
 }
 async function fbUnschedule(p) {
@@ -2665,7 +2713,7 @@ function render() {
   document.getElementById('app').innerHTML = (views[n] || vHome)();
   if (keep) { const q = document.getElementById('q'); q.value = keep.v; q.focus(); try { q.setSelectionRange(keep.s, keep.s); } catch (e) { /* rien */ } }
   window.scrollTo(0, y);
-  hydratePhotos(); hydrateThumbs();
+  hydratePhotos(); hydrateThumbs(); hydrateFulls();
 }
 
 /* ---------- Recherche ---------- */

@@ -625,6 +625,10 @@ body:has(.cmp-ovl){overflow:hidden}
 .mth.has .mi{display:none}
 .mth.has .ml{display:none}
 .mth.flat{border-radius:0;margin:0 -14px -14px;width:calc(100% + 28px)}
+.mfull{margin:0 -14px -14px;min-height:220px;display:flex;align-items:center;justify-content:center;background:#F1F4F4;color:#475467;font-size:13px;text-align:center}
+.mfull.has{min-height:0}
+.mfull.ko{padding:0 24px;color:#B42318}
+.mfull img{display:block;width:100%;height:auto;max-height:860px;object-fit:contain}
 .fbp{background:#fff;border-radius:14px;box-shadow:var(--shadow);padding:14px;display:flex;flex-direction:column;gap:10px;overflow:hidden}
 .fbh{display:flex;gap:10px;align-items:center}
 .fbh span{display:flex;flex-direction:column}
