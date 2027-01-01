@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 36.2;
+const APP_VERSION = 36.3;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -450,6 +450,14 @@ function normalize(d) {
   const c = d.reglages.charte; ['logos', 'documents', 'couleurs', 'regles'].forEach(k => { if (!c[k]) c[k] = defCharte()[k]; });
   delete d.demandes;
   const seen = new Set();
+  // Publication préparée ici et parue sur plusieurs Pages : les copies importées sont réunies, avec leurs résultats
+  const prep = d.publications.filter(p => !p.importe && ((p.fb && (p.fb.posts || []).length > 1) || Object.keys((p.env || {}).comptes || {}).length > 1));
+  if (prep.length) d.publications = d.publications.filter(q => {
+    if (!q.importe || (q.canaux || []).length !== 1) return true;
+    const k = q.canaux[0], id = (q.postIds || {})[k], s = (q.stats || {})[k], p = id && prep.find(x => pubPosts(x, k).some(y => memePost(y, String(id)))); if (!p) return true;
+    if (s && !((p.parts || {})[k] || {})[s.compte]) { const { format, portee, interactions, maj, compte, ...det } = s; applyStats(p, k, { format, portee, interactions, maj, compte, det, postId: id, lien: (q.liens || {})[k] }); }
+    return false;
+  });
   // Doublon d'import = même post Facebook ou Instagram. Le même message sur deux Pages reste deux publications
   const vusId = new Set();
   d.publications = d.publications.filter(p => {
@@ -721,6 +729,7 @@ function vHome() {
   return shell(`
   <div class="pagehd"><div><h1>Bonjour ${esc(prenom)}</h1><p>${esc(fmtLong(today()))}</p></div>${com ? `<button class="btn p" data-a="newPub">${ic('plus', 16)}Nouvelle publication</button>` : ''}</div>
   <div class="kpis">${kpi(mois.length, 'publications parues ce mois', prog.length ? prog.length + ' à paraître cette semaine' : '', '#1C1C68', '#475467', ['#2E5BBA', 'send'])}${kpi(portee ? portee.toLocaleString('fr-FR') : '—', 'personnes touchées ce mois', portee ? '' : 'résultats à récupérer', '#1C1C68', '#475467', ['#0E9384', 'users'])}${kpi(aval.length, com ? 'à valider par vous' : 'à approuver par vous', aval.length ? 'en attente de votre approbation' : 'rien en attente', '#1C1C68', aval.length ? '#B54708' : '#067647', ['#E8590C', 'check'])}${!com ? '' : kpi(bud.prev ? eur(bud.prev - bud.real - bud.eng) : '—', 'de budget ' + y + ' disponible', bud.prev ? `<span class="kbar"><i style="width:${Math.min(100, Math.round((bud.real + bud.eng) * 100 / bud.prev))}%"></i></span>${Math.round((bud.real + bud.eng) * 100 / bud.prev)} % consommé` : 'budget à saisir', '#1C1C68', bud.prev - bud.real - bud.eng < 0 ? '#B42318' : '#475467', ['#7A5AF8', 'euro'])}</div>
+  ${boostAccueil()}
   <div class="hgrid3">
     <section class="card">${hd(com ? 'À valider' : 'À approuver', aval.length, '#B54708')}${aval.slice(0, 3).map(p => pubCard(p, `<button class="btn p sm" data-a="validPub" data-id="${p.id}">Approuver</button><button class="btn sm" data-a="openPub" data-id="${p.id}">Ouvrir</button>`)).join('') || '<p class="muted hempty">Rien à approuver.</p>'}${aval.length > 3 ? '<a href="#/publications" class="more">Tout voir</a>' : ''}</section>
     <section class="card">${hd('En préparation', encours.length, null, '<a href="#/publications" class="more">Publications</a>')}${encours.slice(0, 5).map(p => `<a class="row rowlink" data-a="openPub" data-id="${p.id}"><span class="t"><b>${esc(p.titre)}</b><small>${esc(marque(p.marque).nom)}${p.date ? ' · pour le ' + fmtDs(p.date) : ''}</small></span>${pstp(p)}</a>`).join('') || '<p class="muted hempty">Rien en préparation.</p>'}</section>
@@ -839,8 +848,9 @@ function vPublication() {
     <div class="col">
       <section class="card">${hd('Diffusion', null, null, ro ? '' : `<button class="btn sm" data-a="editPubMeta" data-id="${p.id}">${ic('edit', 14)}Modifier</button>`)}
         ${[['Date et heure', p.date ? fmtD(p.date) + (p.heure ? ' à ' + p.heure : '') : '—'], ['Où', pubCibles(p).map(c => esc(cibleLabel(c))).join('<br>') || '—'], ['Rédaction', pname(p.redacteur) || '—'], ['Approbation', esc(validateur) + (approvers(mq).length > 1 ? (mq.regle === 'tous' ? ' (tous)' : ' (un seul suffit)') : '')], ['Campagne', camp ? `<a href="#/campagne/${camp.id}">${esc(camp.nom)}</a>` : '—'], ['Coût', p.cout ? eur(p.cout) : '—'], ...(p.fb && p.fb.id && !p.env ? [['Facebook', p.statut === 'pub' ? 'publié automatiquement' : `programmé pour le ${new Date(p.fb.pour).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}`]] : [])].map(([a, b]) => `<div class="kv"><span>${a}</span><b>${b}</b></div>`).join('')}
-        ${Object.entries(p.stats || {}).map(([k, v]) => `<div class="kv"><span>${cchip(k, 16)} ${CANAUX[k][0]}</span><b>${(+v.portee || 0).toLocaleString('fr-FR')} pers. · ${(+v.interactions || 0).toLocaleString('fr-FR')} inter.${(p.liens || {})[k] ? ` <a href="${esc(GUARD.safeHref(p.liens[k]))}" target="_blank" rel="noopener" aria-label="Voir le post">${ic('link', 13)}</a>` : ''}</b></div>`).join('')}${p.statut === 'pub' ? `<div class="kv"><span>Personnes touchées</span><b>${p.portee ? Number(p.portee).toLocaleString('fr-FR') : '—'}</b></div><div class="kv"><span>Interactions</span><b>${p.interactions ? Number(p.interactions).toLocaleString('fr-FR') : '—'}</b></div>` : ''}
+        ${Object.entries(p.stats || {}).map(([k, v]) => `<div class="kv"><span>${cchip(k, 16)} ${CANAUX[k][0]}</span><b>${(+v.portee || 0).toLocaleString('fr-FR')} pers. · ${(+v.interactions || 0).toLocaleString('fr-FR')} inter.${(p.liens || {})[k] ? ` <a href="${esc(GUARD.safeHref(p.liens[k]))}" target="_blank" rel="noopener" aria-label="Voir le post">${ic('link', 13)}</a>` : ''}</b></div>`).join('')}${Object.entries(p.parts || {}).filter(([, x]) => Object.keys(x).length > 1).map(([k, x]) => Object.values(x).map(y => `<div class="kv sous"><span>${esc((compteById(y.compte) || {}).nom || CANAUX[k][0])}</span><b>${nf(+y.portee || 0)} pers. · ${nf(+y.interactions || 0)} inter.${y.lien ? ` <a href="${esc(GUARD.safeHref(y.lien))}" target="_blank" rel="noopener" aria-label="Voir le post">${ic('link', 13)}</a>` : ''}</b></div>`).join('')).join('')}${p.statut === 'pub' ? `<div class="kv"><span>Personnes touchées</span><b>${p.portee ? Number(p.portee).toLocaleString('fr-FR') : '—'}</b></div><div class="kv"><span>Interactions</span><b>${p.interactions ? Number(p.interactions).toLocaleString('fr-FR') : '—'}</b></div>` : ''}
       </section>
+      ${boostCarte(p)}
       ${appr || p.statut === 'valid' ? `<section class="card">${hd('Approbations', (p.approbations || []).length || null)}${appr || '<p class="muted" style="margin:0;font-size:13px">Aucune approbation pour le moment.</p>'}</section>` : ''}
       <section class="card">${hd('Avant de valider', `${nChk}/${CHECKS.length}`, nChk === CHECKS.length ? '#067647' : '#B54708')}${CHECKS.map(([k, l]) => `<label class="cbrow"><input type="checkbox" class="check" data-chk="${k}" ${chk[k] ? 'checked' : ''} ${ro ? 'disabled' : ''}>${l}</label>`).join('')}</section>
       <section class="card">${hd('Échanges', (p.comments || []).length || null)}${(p.comments || []).map(c => `<div class="cmt">${av(c.par, 26)}<span><b>${esc(c.par)}</b> · <small>${esc(new Date(c.q).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }))}</small><br>${esc(c.t)}</span></div>`).join('') || '<p class="muted" style="margin:0;font-size:13px">Aucun échange pour le moment.</p>'}
@@ -979,14 +989,14 @@ function budgetYear(y) {
 }
 
 /* ---------- Statistiques et bilan annuel ---------- */
-const perC = (p, k, f) => p.stats && p.stats[k] ? +p.stats[k][f] || 0 : (p.canaux || []).length === 1 ? +p[f] || 0 : 0;
+const perC = (p, k, f, cpt) => cpt && ((p.parts || {})[k] || {})[cpt] ? +p.parts[k][cpt][f] || 0 : p.stats && p.stats[k] ? +p.stats[k][f] || 0 : (p.canaux || []).length === 1 ? +p[f] || 0 : 0;
 function dataStart() { const ds = D().publications.filter(p => p.statut === 'pub' && p.date).map(p => p.date).sort(); return ds[0] || ''; }
 // Une année n'est comparable que si l'application contient ses données depuis janvier
 const covered = y => { const d0 = dataStart(); return !!d0 && d0 <= `${y}-01-31`; };
 // Filtres des statistiques : marque, canal, Page ou compte
 const statF = () => { const f = S.filt; const c = f.scpt ? compteById(f.scpt) : null; return { marque: f.smq || '', canal: c ? c.canal : (f.scan || ''), compte: c, actif: !!(f.smq || f.scan || c) }; };
 const statKeep = p => { const f = statF(); return (!f.marque || p.marque === f.marque) && (!f.canal || (p.canaux || []).includes(f.canal)) && (!f.compte || pubCibles(p).includes('c:' + f.compte.id)); };
-const statVal = (p, k) => { const f = statF(); return f.canal ? perC(p, f.canal, k) : +p[k] || 0; };
+const statVal = (p, k) => { const f = statF(); return f.canal ? perC(p, f.canal, k, f.compte && f.compte.id) : +p[k] || 0; };
 const statLabel = () => { const f = statF(); return [f.marque ? marque(f.marque).nom : '', f.compte ? cibleLabel('c:' + f.compte.id) : f.canal ? CANAUX[f.canal][0] : ''].filter(Boolean).join(' · '); };
 function yearData(y, until) {
   const d = D(), F = statF(), upto = x => !until || (x || '') <= until;
@@ -1215,6 +1225,7 @@ function vBudget() {
     <section class="card">${hd('Par marque')}${byMq.map(x => `<div class="obj"><div class="hd2"><span>${esc(x.m.nom)}</span><b>${eur(x.v)}</b></div>${bar(x.v * 100 / Math.max(1, bd.eng + bd.real), x.m.couleur)}</div>`).join('') || '<p class="muted hempty">Aucune dépense cette année.</p>'}</section>
     <section class="card">${hd('Par campagne')}${cps.map(x => `<a class="row rowlink" href="#/campagne/${x.c.id}"><span class="t"><b>${esc(x.c.nom)}</b><small>${eur(x.b.real + x.b.eng)} sur ${eur(x.b.prev)}</small></span><span style="font-weight:700;color:${x.b.reste < 0 ? '#B42318' : '#067647'}">${eur(x.b.reste)}</span></a>`).join('') || '<p class="muted hempty">Aucune campagne avec budget.</p>'}</section>
   </div>
+  ${boostBudget(y)}
   <section class="card">${hd('Dépenses ' + y, deps.length)}<div class="tblw"><table class="tbl"><thead><tr><th>Date</th><th>Libellé</th><th class="hide-m">Fournisseur</th><th class="hide-m">Poste</th><th class="hide-m">Marque</th><th>Montant TTC</th><th>Statut</th></tr></thead><tbody>
   ${deps.map(x => `<tr data-a="editDepense" data-id="${x.id}"><td>${fmtD(x.date)}</td><td><b>${esc(x.libelle)}</b>${x.campagne ? `<br><small class="muted">${esc((D().campagnes.find(c => c.id === x.campagne) || {}).nom || '')}</small>` : ''}</td><td class="hide-m">${esc(x.fournisseur || '')}</td><td class="hide-m">${esc((postes.find(p => p.id === x.poste) || {}).nom || '')}</td><td class="hide-m">${x.marque ? mchip(x.marque, 1) : ''}</td><td><b>${eur(x.montant)}</b></td><td>${pill(DEPSTAT[x.statut] || DEPSTAT.devis)}</td></tr>`).join('') || `<tr><td colspan="7">${empty('Aucune dépense saisie.')}</td></tr>`}
   </tbody></table></div></section>`, '<b>Budget</b>');
@@ -1255,7 +1266,7 @@ function vParametres() {
     ['publication', 'Publication', ['approbation', 'comptes', 'themes']],
     ['reseaux', 'Facebook et Instagram', ['meta']],
     ['envois', 'Envois automatiques', ['auto']],
-    ['budget', 'Budget', ['postes']],
+    ['budget', 'Budget', ['boost', 'postes']],
     ['application', 'Application', ['app', 'histo']]
   ];
   const ok = k => T.some(t => t[0] === k), tab = ok(S.route.id) ? S.route.id : ok(S.sel.ptabP) ? S.sel.ptabP : 'acces';
@@ -1271,6 +1282,7 @@ function vParametres() {
     themes: () => `${isCom() ? `<section class="card">${hd('Thèmes des publications')}<p style="margin:0;font-size:13.5px">${D().reglages.themes.map(t => esc(t.nom)).join(' · ')}</p><div class="chips">${isAdmin() ? `<button class="btn sm" data-a="editThemes">${ic('edit', 14)}Thèmes et mots-clés</button>` : ''}</div></section>` : ''}`,
     auto: () => `${isCom() ? autoCard() : ''}`,
     comptes: () => `<section class="card">${hd('Comptes de publication', allComptes().length, null, adm ? `<button class="btn sm" data-a="editComptes">${ic('edit', 14)}Autres comptes</button>` : '')}${allComptes().map(c => `<div class="row">${cchip(c.canal, 22)}<span class="t"><b>${esc(c.nom)}</b><small>${CANAUX[c.canal][0]} · ${esc(marque(c.marque).nom)}${c.meta ? ' · relié à Meta' : ''}</small></span></div>`).join('') || '<p class="muted hempty">Aucun compte.</p>'}<p class="muted" style="margin:0;font-size:12.5px">Ce sont les choix proposés dans « Où publier » sur chaque publication. Ajoutez ici TikTok, LinkedIn ou d'autres sites.</p></section>`,
+    boost: () => boostParam(adm),
     postes: () => `<section class="card">${hd('Postes budgétaires', d.reglages.postes.length, null, adm ? `<button class="btn sm" data-a="editPostes">${ic('edit', 14)}</button>` : '')}${d.reglages.postes.map(p => `<div class="kv"><span>${esc(p.nom)}</span><b class="muted" style="font-weight:400">${esc(p.desc || '')}</b></div>`).join('')}</section>`,
     app: () => `<section class="card">${hd('Application')}${[['Version', APP_VERSION], ['Stockage', DEMO ? 'ce navigateur (démonstration)' : 'SharePoint · ' + DATA_FILE], ['Dernières modifications', d.historique.slice(0, 1).map(h => esc(h.par) + ' ' + esc(h.action) + ', le ' + new Date(h.q).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })).join('') || '—']].map(([a, b]) => `<div class="kv"><span>${a}</span><b>${b}</b></div>`).join('')}
       <p class="muted" style="margin:0;font-size:12.5px">Sur téléphone : ouvrez l'adresse dans le navigateur puis « Ajouter à l'écran d'accueil ». L'application se met à jour toute seule.</p></section>`,
@@ -1290,7 +1302,8 @@ const FORMATS = { reel: 'Reel', video: 'Vidéo', carrousel: 'Carrousel', photo: 
 /* --- Rattachement des publications --- */
 // Comptes réellement concernés : compte relevé avec les statistiques, puis cibles, puis identifiant Facebook, puis marque
 function pubComptes(p) {
-  const st = Object.values(p.stats || {}).map(s => s && s.compte).filter(Boolean);
+  const st = [...new Set(Object.values(p.stats || {}).map(s => s && s.compte).concat(Object.values(p.parts || {}).flatMap(x => Object.values(x).map(y => y.compte))).filter(Boolean))];
+  if (Object.values(p.parts || {}).some(x => Object.keys(x).length > 1)) return st;
   if (st.length && st.length >= (p.canaux || []).filter(k => SOCIAL.includes(k)).length) return [...new Set(st)];
   if ((p.cibles || []).length) return [...new Set(st.concat(p.cibles.filter(c => c.startsWith('c:')).map(c => c.slice(2))))];
   const ids = p.postIds || {}, lp = linkedPages(), out = new Set(st);
@@ -1363,7 +1376,7 @@ function periodData(P) {
 }
 function compteData(c, P) {
   const ps = D().publications.filter(p => p.statut === 'pub' && inP(P, p.date) && pubComptes(p).includes(c.id));
-  const v = (p, f) => perC(p, c.canal, f), st = p => (p.stats || {})[c.canal] || {};
+  const v = (p, f) => perC(p, c.canal, f, c.id), st = p => ((p.parts || {})[c.canal] || {})[c.id] || (p.stats || {})[c.canal] || {};
   const portee = sum(ps, p => v(p, 'portee')), inter = sum(ps, p => v(p, 'interactions'));
   const det = {}; ['reactions', 'jaime', 'commentaires', 'partages', 'enregistrements', 'clics', 'clicsLien', 'vues'].forEach(k => { const a = ps.filter(p => st(p)[k] != null); if (a.length) det[k] = { v: sum(a, p => +st(p)[k] || 0), n: a.length }; });
   const mois = monthKeys(P).map(k => { const a = ps.filter(p => monthKey(p.date) === k); return { k, n: a.length, portee: sum(a, p => v(p, 'portee')), inter: sum(a, p => v(p, 'interactions')) }; });
@@ -1786,16 +1799,16 @@ function recalcPub(p) {
 // Associe chaque post récupéré à une publication : lien déjà saisi, sinon même jour et texte proche
 function matchPosts(pubs, posts, canal) {
   const used = new Set(), out = [];
-  pubs.forEach(p => { const pid = (p.postIds || {})[canal]; if (!pid) return; const po = posts.find(x => x.id === pid); if (po) { used.add(po.id); out.push([p, po]); } });
-  pubs.forEach(p => { if (out.some(o => o[0] === p) || canal !== 'facebook' || !p.fb || !p.fb.id) return; const po = posts.find(x => x.id === p.fb.id || x.id.split('_').pop() === String(p.fb.id).split('_').pop()); if (po) { used.add(po.id); out.push([p, po]); } });
+  pubs.forEach(p => { const ids = pubPosts(p, canal); if (!ids.length) return; const po = posts.find(x => ids.some(y => memePost(y, x.id))); if (po) { used.add(po.id); out.push([p, po]); } });
   pubs.forEach(p => { if (out.some(o => o[0] === p)) return; const l = (p.liens || {})[canal]; if (!l) return; const po = posts.find(x => x.permalink && (x.permalink === l || l.includes(x.id.split('_').pop()) || x.permalink.includes(l.replace(/\/$/, '').split('/').pop()))); if (po) { used.add(po.id); out.push([p, po]); } });
   pubs.forEach(p => {
-    if (((p.liens || {})[canal] && !p.parLien) || !p.date || out.some(o => o[0] === p)) return;
+    const multi = (p.cibles || []).filter(c => c.startsWith(canal === 'facebook' ? 'c:fb_' : 'c:ig_')).length > 1 && posts.length > 0 && !((p.parts || {})[canal] || {})[posts[0].compte] && ((p.stats || {})[canal] || {}).compte !== posts[0].compte;
+    if (((p.liens || {})[canal] && !p.parLien && !multi) || !p.date || out.some(o => o[0] === p)) return;
     const cands = posts.filter(x => !used.has(x.id) && localDay(x.date) === p.date);
     if (!cands.length) return;
     const txt = ((p.textes || {})[canal] || Object.values(p.textes || {}).join(' ')) + ' ' + p.titre;
     const best = cands.map(x => [x, sim(txt, x.text)]).sort((a, b) => b[1] - a[1])[0];
-    if ((cands.length === 1 && !p.parLien) || best[1] >= 0.3) { used.add(best[0].id); out.push([p, best[0]]); }
+    if ((cands.length === 1 && !p.parLien && !(multi && (p.liens || {})[canal])) || best[1] >= 0.3) { used.add(best[0].id); out.push([p, best[0]]); }
   });
   return out;
 }
@@ -1926,7 +1939,23 @@ async function inBatches(items, fn, label) {
   }
   return out;
 }
-const applyStats = (p, canal, s) => { p.stats = p.stats || {}; p.stats[canal] = Object.assign({ format: s.format || (p.stats[canal] || {}).format, portee: s.portee == null ? ((p.stats[canal] || {}).portee || 0) : s.portee, interactions: s.interactions, maj: s.maj }, s.compte ? { compte: s.compte } : {}, s.det || {}); p.liens = p.liens || {}; p.liens[canal] = s.lien; if (s.postId) { p.postIds = p.postIds || {}; p.postIds[canal] = s.postId; } if (p.manuel && p.manuel.migre) delete p.manuel; recalcPub(p); };
+/* Une même publication peut paraître sur plusieurs Pages : chaque Page garde ses résultats (p.parts), et le canal en porte le total */
+const applyStats = (p, canal, s) => {
+  p.stats = p.stats || {}; p.liens = p.liens || {}; p.postIds = p.postIds || {};
+  const av = p.stats[canal] || {}, parts = (p.parts = p.parts || {})[canal] = p.parts[canal] || {}, cpt = s.compte || av.compte || '_';
+  if (!Object.keys(parts).length && av.compte && av.compte !== cpt) parts[av.compte] = Object.assign({}, av, { postId: p.postIds[canal] || '', lien: p.liens[canal] || '' });
+  const old = parts[cpt] || (av.compte === cpt || !av.compte ? av : {});
+  parts[cpt] = Object.assign({ format: s.format || old.format, portee: s.portee == null ? old.portee || 0 : s.portee, interactions: s.interactions, maj: s.maj }, s.compte ? { compte: s.compte } : {}, s.det || {}, { postId: s.postId || '', lien: s.lien || '' });
+  const l = Object.values(parts), un = l.length === 1, tot = Object.assign({}, parts[cpt]); delete tot.postId; delete tot.lien;
+  if (!un) { delete tot.compte; ['portee', 'interactions', 'reactions', 'commentaires', 'partages', 'clics', 'clicsLien', 'vues', 'enregistrements'].forEach(k => { if (l.some(x => x[k] != null)) tot[k] = l.reduce((a, x) => a + (+x[k] || 0), 0); }); }
+  p.stats[canal] = tot;
+  if (un || !p.liens[canal]) p.liens[canal] = s.lien;
+  if (s.postId && (un || !p.postIds[canal])) p.postIds[canal] = s.postId;
+  if (p.manuel && p.manuel.migre) delete p.manuel; recalcPub(p);
+};
+// Tous les numéros de posts d'une publication, une Page = un post
+const pubPosts = (p, canal) => [...new Set([(p.postIds || {})[canal]].concat(Object.values((p.parts || {})[canal] || {}).map(x => x.postId), canal === 'facebook' && p.fb ? (p.fb.posts || []).map(x => x.id).concat(p.fb.id) : [], Object.entries((p.env || {}).comptes || {}).filter(([k]) => k.startsWith(canal === 'facebook' ? 'fb_' : 'ig_')).map(([, x]) => x.id)).filter(Boolean).map(String))];
+const memePost = (a, b) => a === b || ((!a.includes('_') || !b.includes('_')) && a.split('_').pop() === b.split('_').pop());
 // Abonnés de chaque Page et compte Instagram : un relevé par jour, et l'historique Facebook des 90 derniers jours quand Meta le fournit
 // Statistiques des Pages et comptes : abonnés gagnés et perdus, profil des abonnés Instagram, visites et clics du profil
 async function pageStats(pages) {
@@ -2063,7 +2092,7 @@ async function importPosts(fb, ig, auto, unSeul) {
   const known = new Set();
   const hm = iso => { const t = new Date(iso); return `${pad(t.getHours())}:${pad(t.getMinutes())}`; };
   const clean = t => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 120);
-  const isKnown = po => pubs.some(p => (p.postIds || {})[po.canal] === po.id || (p.liens || {})[po.canal] === po.permalink || (p.importe && !(p.postIds || {})[po.canal] && (p.canaux || []).includes(po.canal) && p.date === localDay(po.date) && p.heure === hm(po.date) && clean((p.textes || {})[po.canal]) === clean(po.text)));
+  const isKnown = po => pubs.some(p => pubPosts(p, po.canal).some(y => memePost(y, po.id)) || (p.liens || {})[po.canal] === po.permalink || (p.importe && !(p.postIds || {})[po.canal] && (p.canaux || []).includes(po.canal) && p.date === localDay(po.date) && p.heure === hm(po.date) && clean((p.textes || {})[po.canal]) === clean(po.text)));
   fb.concat(ig).forEach(po => { if (isKnown(po)) known.add(po.id); });
   matchAll(pubs, fb, ig).forEach(([, po]) => known.add(po.id));
   const nf = fb.filter(x => !known.has(x.id)), ni = ig.filter(x => !known.has(x.id));
@@ -2077,7 +2106,7 @@ async function importPosts(fb, ig, auto, unSeul) {
   const titre = t => { const l = String(t || '').split('\n').map(x => x.trim()).find(Boolean) || ''; return l ? (l.length > 70 ? l.slice(0, 67).replace(/\s+\S*$/, '') + '…' : l) : ''; };
   await mutate(d => {
     groups.forEach(g => {
-      if (g.some(x => d.publications.some(p => (p.postIds || {})[x.canal] === x.id))) return; // ajouté entre-temps par quelqu'un d'autre
+      if (g.some(x => d.publications.some(p => pubPosts(p, x.canal).some(y => memePost(y, x.id))))) return; // ajouté entre-temps par quelqu'un d'autre
       const dt = new Date(g[0].date);
       const p = { id: uid(), titre: titre(g[0].text) || `Publication ${g.map(x => CANAUX[x.canal][0]).join(' et ')} du ${fmtD(localDay(g[0].date))}`, marque: g[0].page.lien.marque || 'assdca', statut: 'pub', canaux: g.map(x => x.canal), cibles: g.map(x => 'c:' + x.compte), date: isoDay(dt), heure: `${pad(dt.getHours())}:${pad(dt.getMinutes())}`, redacteur: '', campagne: '', demande: '', textes: Object.fromEntries(g.map(x => [x.canal, x.text])), medias: [], checklist: {}, comments: [], importe: true, creeLe: today(), creePar: S.user.nom };
       g.forEach(x => applyStats(p, x.canal, stats.get(x.id)));
@@ -2236,7 +2265,7 @@ async function ajoutLien(l, compte) {
   await act(async () => {
     if ((((D().reglages.meta || {}).ignores) || []).includes(po.id)) await mutate(d => { d.reglages.meta.ignores = d.reglages.meta.ignores.filter(x => x !== po.id); }, 'a réintégré un post supprimé');
     await importPosts(po.canal === 'facebook' ? [po] : [], po.canal === 'instagram' ? [po] : [], false, true);
-    const p = D().publications.find(x => (x.postIds || {})[po.canal] === po.id);
+    const p = D().publications.find(x => pubPosts(x, po.canal).some(y => memePost(y, po.id)));
     if (p) go('#/publication/' + p.id);
   }, 'Post récupéré avec ses statistiques');
 }
@@ -2346,7 +2375,7 @@ async function metaPhotos(v) {
     await mutate(d => {
       batch.forEach(m => {
         d.medias.push(m);
-        const p = d.publications.find(x => x.postIds && x.postIds[m.source] === m.postId);
+        const p = d.publications.find(x => pubPosts(x, m.source).includes(String(m.postId)));
         if (p) { p.medias = p.medias || []; if (!p.medias.includes(m.id)) p.medias.push(m.id); }
       });
       // Photo déjà présente (même image sur Facebook et Instagram) : on garde la trace pour ne pas la relire
@@ -2621,6 +2650,109 @@ function apercuOuvre(p) {
     } catch (e2) { b.disabled = false; b.textContent = 'Envoyer'; toast(e2 && e2.code === 'mailconsent' ? 'Autorisez l\'envoi d\'e-mails dans la fenêtre Microsoft, puis recommencez.' : 'L\'e-mail n\'est pas parti. Vérifiez votre connexion et recommencez.', true); }
   });
 }
+
+/* ---------- Boost d'une publication : demande, accord obligatoire, lancement sur Facebook, suivi du budget ----------
+   Aucun paiement ni aucune carte dans l'application : le règlement se fait chez Meta. */
+const eurc = v => (Math.round(v * 100) / 100).toLocaleString('fr-FR', { minimumFractionDigits: Math.round(v * 100) % 100 ? 2 : 0, maximumFractionDigits: 2 }) + ' €';
+const BOOST_ACTIF = false; // affiché seulement après accord du président
+const BOOST = { max: 30, mois: 100 };
+const boostR = () => Object.assign({}, BOOST, D().reglages.boost || {});
+const BSTAT = { demande: ['Accord demandé', '#B54708', '#FEF0E1'], accord: ['Accordé, à lancer', '#1D4ED8', '#E6EEFC'], lance: ['En cours', '#6941C6', '#F0EBFC'], fini: ['Terminé', '#067647', '#E3F4EA'], refus: ['Refusé', '#B42318', '#FDECEA'] };
+const BBUT = [['voir', 'Être vu par plus de monde', 'eye'], ['reagir', 'Avoir plus de réactions', 'chart'], ['message', 'Recevoir des messages', 'mail']];
+const boostTous = () => D().publications.flatMap(p => (p.boosts || []).map(b => ({ p, b })));
+const boostPris = b => ['demande', 'accord', 'lance', 'fini'].includes(b.etat);
+const boostCout = b => b.etat === 'fini' && b.reel != null && b.reel !== '' ? +b.reel : +b.montant;
+const boostMois = (mk, sauf) => boostTous().filter(x => boostPris(x.b) && x.b.id !== sauf && monthKey(x.b.debut) === mk).reduce((a, x) => a + boostCout(x.b), 0);
+const boostPresident = () => (D().personnes.find(x => (CFG.admins || []).map(m => m.toLowerCase()).includes((x.email || '').toLowerCase())) || {}).id;
+const boostHors = b => +b.montant > boostR().max || boostMois(monthKey(b.debut), b.id) + +b.montant > boostR().mois;
+// Accord du responsable désigné, et celui du président en plus au-delà des limites
+const boostVeut = b => [...new Set([boostR().accord, boostHors(b) ? boostPresident() : ''].filter(Boolean))];
+const boostAttend = b => boostVeut(b).filter(id => !(b.accords || []).some(a => a.par === id));
+const boostMoi = b => b.etat === 'demande' && !!me() && boostAttend(b).includes(me().id);
+const boostPages = p => { const l = (p.fb && p.fb.posts || []).map(x => [x.pageId, String(x.id).includes('_') ? x.id : x.pageId + '_' + x.id]); const u = (p.postIds || {}).facebook; if (u && !l.some(x => x[1] === u)) l.push([String(u).split('_')[0], u]); return l.map(([pg, id]) => ({ pg, id, nom: (linkedPages().find(x => x.pageId === pg) || {}).pageName || 'Page Facebook' })); };
+const boostLien = b => 'https://www.facebook.com/' + encodeURIComponent(b.post || '');
+const boostPeut = p => isCom() && p.statut === 'pub' && boostPages(p).length > 0;
+const boostSensible = p => /pr[ée]carit|solidarit|pauvret|exclusion|r[ée]fugi|migrant|[ée]galit|handicap|politique|[ée]lection|climat|[ée]colog/i.test(Object.values(p.textes || {}).join(' ') + ' ' + p.titre);
+const jauge = (v, max, c = '#1C1C68') => `<span class="bjg"><i style="width:${Math.min(100, Math.round(v * 100 / Math.max(1, max)))}%;background:${v > max ? '#B42318' : c}"></i></span>`;
+function boostSuivi(mk, plus = 0, sauf) {
+  const r = boostR(), v = boostMois(mk, sauf), bd = budgetYear(mk.slice(0, 4)), reste = bd.prev - bd.eng - bd.real;
+  return `<div class="bsuiv"><div><span>Boosts de ${MOIS_L[+mk.slice(5) - 1]}</span><b>${eurc(v + plus)} <small>sur ${eur(r.mois)}</small></b>${jauge(v + plus, r.mois)}</div><div><span>Budget communication ${mk.slice(0, 4)} restant</span><b>${bd.prev ? eurc(reste - plus) : 'à saisir'}</b>${bd.prev ? jauge(bd.eng + bd.real + plus, bd.prev, '#0E9384') : ''}</div></div>`;
+}
+const boostDetail = b => `<div class="bdet"><div><b>${eurc(boostCout(b))}</b><span>${b.etat === 'fini' ? 'payés' : 'au total'}</span></div><div><b>${b.jours} jour${b.jours > 1 ? 's' : ''}</b><span>${fmtDs(b.debut)} au ${fmtDs(addDays(b.debut, b.jours - 1))}</span></div><div><b>${esc(b.lieu)}</b><span>et ${b.km} km autour</span></div><div><b>${esc((BBUT.find(x => x[0] === b.but) || [])[1] || '')}</b><span>${esc(b.nomPage)}</span></div></div>`;
+/* Fiche de la publication */
+function boostCarte(p) {
+  if (!BOOST_ACTIF) return '';
+  const l = p.boosts || []; if (!l.length && !boostPeut(p)) return '';
+  const actif = l.some(b => ['demande', 'accord', 'lance'].includes(b.etat));
+  return `<section class="card bcar">${hd('Boost Facebook')}${l.slice().reverse().map(b => `<div class="bitem">${boostDetail(b)}<div class="chips">${pill(BSTAT[b.etat])}${b.etat === 'demande' ? `<span class="muted" style="font-size:13px">En attente de ${esc(boostAttend(b).map(pname).join(' et ') || 'la personne à désigner dans les paramètres')}</span>` : ''}${(b.accords || []).length && b.etat !== 'demande' ? `<span class="muted" style="font-size:13px">Accord : ${esc(b.accords.map(a => pname(a.par)).join(', '))}</span>` : ''}</div>
+    ${b.motif ? `<p class="bmot"><b>Motif :</b> ${esc(b.motif)}</p>` : ''}${boostMoi(b) ? `<div class="chips"><button class="btn p" data-a="boostVoir" data-id="${p.id}" data-b="${b.id}">${ic('check', 15)}Examiner la demande</button></div>` : ''}
+    ${b.etat === 'accord' && isCom() ? `<div class="chips"><button class="btn p" data-a="boostLancer" data-id="${p.id}" data-b="${b.id}">${ic('send', 15)}Lancer sur Facebook</button></div>` : ''}${b.etat === 'lance' && isCom() ? `<div class="chips"><button class="btn" data-a="boostFin" data-id="${p.id}" data-b="${b.id}">${ic('chart', 15)}Saisir le résultat</button></div>` : ''}
+    ${b.etat === 'fini' ? `<div class="bres"><div><b>${nf(b.vues || 0)}</b><span>personnes en plus</span></div><div><b>${nf(b.reac || 0)}</b><span>réactions en plus</span></div><div><b>${b.vues ? eurc(boostCout(b) * 100 / b.vues) : '—'}</b><span>pour 100 personnes</span></div></div>` : ''}</div>`).join('')}
+    ${!actif && boostPeut(p) ? `<p class="muted" style="margin:0;font-size:13.5px">Montrez cette publication à plus de monde autour de vous, contre quelques euros.</p><button class="btn p" data-a="boostDem" data-id="${p.id}">${ic('spark', 16)}Demander un boost</button>` : ''}</section>`;
+}
+/* Accueil du responsable */
+function boostAccueil() {
+  if (!BOOST_ACTIF) return '';
+  const l = boostTous().filter(x => boostMoi(x.b)); if (!l.length) return '';
+  return `<section class="card bacc">${hd('Boosts à accorder', l.length, '#B54708')}${l.map(({ p, b }) => `<div class="row"><span class="beu">${eur(b.montant)}</span><span class="t"><b>${esc(p.titre)}</b><small>${esc(b.nomPage)} · ${b.jours} jours · demandé par ${esc(b.parNom)}</small></span><button class="btn p sm" data-a="boostVoir" data-id="${p.id}" data-b="${b.id}">Examiner</button></div>`).join('')}</section>`;
+}
+/* Budget : suivi du mois et conseil */
+function boostBudget(y) {
+  if (!BOOST_ACTIF) return '';
+  const mk = y === today().slice(0, 4) ? today().slice(0, 7) : y + '-12', l = boostTous().filter(x => (x.b.debut || '').startsWith(y)).sort((a, b) => b.b.debut.localeCompare(a.b.debut));
+  const c = D().publications.filter(p => boostPeut(p) && !(p.boosts || []).length && p.date >= addDays(today(), -21) && +p.portee >= 50 && !boostSensible(p)).map(p => [p, (+p.interactions || 0) * 100 / +p.portee]).sort((a, b) => b[1] - a[1]).slice(0, 3);
+  if (!l.length && !c.length) return '';
+  return `<section class="card">${hd('Boosts Facebook', l.length || null)}${boostSuivi(mk)}${l.map(({ p, b }) => `<a class="row rowlink" data-a="openPub" data-id="${p.id}"><span class="beu">${eurc(boostCout(b))}</span><span class="t"><b>${esc(p.titre)}</b><small>${esc(b.nomPage)} · à partir du ${fmtDs(b.debut)}${b.vues ? ' · ' + nf(b.vues) + ' personnes en plus' : ''}</small></span>${pill(BSTAT[b.etat])}</a>`).join('')}
+  ${c.length ? `<div class="bcons"><b>${ic('spark', 17)}Les plus prometteuses à booster</b><small>Elles font déjà réagir toutes seules : votre argent sera mieux utilisé.</small>${c.map(([p, t]) => `<div class="row"><span class="t"><b>${esc(p.titre)}</b><small>${nf(p.portee)} personnes · ${t.toFixed(1).replace('.', ',')} % ont réagi</small></span><button class="btn sm" data-a="boostDem" data-id="${p.id}">Booster</button></div>`).join('')}</div>` : ''}</section>`;
+}
+const boostBoite = (titre, sous, corps) => { const root = document.getElementById('modal-root'); root.innerHTML = `<div class="ovl" data-close="1"><div class="dlg bdl" role="dialog" aria-modal="true" aria-label="${esc(titre)}"><div class="ahd"><div><h2>${esc(titre)}</h2><p>${esc(sous)}</p></div><button type="button" class="axx" data-ax aria-label="Fermer">✕</button></div>${corps}</div></div>`; root.querySelector('.ovl').addEventListener('mousedown', e => { if (e.target.dataset.close) root.innerHTML = ''; }); root.querySelectorAll('[data-ax]').forEach(b => { b.onclick = () => { root.innerHTML = ''; }; }); return root.querySelector('.dlg'); };
+const boostMaj = (pid, bid, fn, action, ok) => act(() => mutate(d => { const p = d.publications.find(x => x.id === pid), b = p && (p.boosts || []).find(x => x.id === bid); if (!b) throw { msg: 'Cette demande n\'existe plus.' }; fn(b, p, d); }, action), ok);
+function boostDem(p) {
+  const pgs = boostPages(p), a = { page: 0, montant: 15, jours: 5, km: 20, but: 'voir', lieu: 'Dieppe', debut: today() }, r = boostR();
+  const ch = (k, l) => `<div class="chips">${l.map(([v, n]) => `<button type="button" class="fchip${String(a[k]) === String(v) ? ' on' : ''}" data-bk="${k}" data-v="${v}">${esc(n)}</button>`).join('')}</div>`;
+  const dlg = boostBoite('Demander un boost', '« ' + p.titre + ' »', `
+    ${pgs.length > 1 ? `<fieldset class="aq"><legend>Quelle Page ?</legend>${ch('page', pgs.map((x, i) => [i, x.nom]))}</fieldset>` : ''}
+    <fieldset class="aq"><legend>Combien au total ?</legend>${ch('montant', [[10, '10 €'], [15, '15 €'], [20, '20 €'], [30, '30 €'], ['', 'Autre']])}<label class="fl bautre" hidden>Montant en euros<input type="number" min="5" max="500" step="1" inputmode="numeric" data-bm></label></fieldset>
+    <fieldset class="aq"><legend>Pendant combien de temps ?</legend>${ch('jours', [[3, '3 jours'], [5, '5 jours'], [7, '7 jours'], [10, '10 jours']])}</fieldset>
+    <fieldset class="aq"><legend>Autour de Dieppe, jusqu'où ?</legend>${ch('km', [[10, '10 km'], [20, '20 km'], [40, '40 km']])}</fieldset>
+    <fieldset class="aq"><legend>Dans quel but ?</legend>${ch('but', BBUT.map(x => [x[0], x[1]]))}</fieldset>
+    <div data-bres></div>${boostSensible(p) ? `<div class="notice">${ic('alert', 18)}<span>Ce message touche peut-être à un sujet social. Dans l'Union européenne, Meta refuse souvent ce type de publicité.</span></div>` : ''}
+    <div class="acts"><div><button type="button" class="btn" data-ax>Annuler</button><button type="button" class="btn p" data-go>${ic('send', 15)}Envoyer la demande</button></div></div>`);
+  const maj = () => { const m = +a.montant || 0, hors = m > r.max || boostMois(monthKey(a.debut)) + m > r.mois, q = [pname(r.accord), hors ? pname(boostPresident()) : ''].filter(Boolean); dlg.querySelector('[data-bres]').innerHTML = `<div class="brecap"><p><b>${eur(m)}</b> sur ${a.jours} jours, soit environ ${eurc(m / a.jours)} par jour.</p>${boostSuivi(monthKey(a.debut), m)}<p class="bqui">${ic('check', 15)}<span>${q.length ? `Accord obligatoire : <b>${esc([...new Set(q)].join(' et '))}</b>${hors ? ', car la demande dépasse les limites fixées' : ''}.` : 'La personne qui donne l\'accord reste à désigner dans Paramètres, Budget.'}</span></p></div>`; dlg.querySelector('[data-go]').disabled = !m || !q.length; };
+  maj();
+  dlg.addEventListener('input', e => { if ('bm' in e.target.dataset) { a.montant = Math.max(0, Math.min(500, Math.round(+e.target.value || 0))); maj(); } });
+  dlg.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; const k = b.dataset.bk;
+    if (k) { a[k] = ['but'].includes(k) ? b.dataset.v : +b.dataset.v; dlg.querySelectorAll(`[data-bk="${k}"]`).forEach(x => x.classList.toggle('on', x === b)); if (k === 'montant') { const au = dlg.querySelector('.bautre'); au.hidden = b.dataset.v !== ''; if (!au.hidden) { a.montant = +au.querySelector('input').value || 0; au.querySelector('input').focus(); } } maj(); return; }
+    if (!('go' in b.dataset)) return; const pg = pgs[a.page];
+    const bo = { id: uid(), page: pg.pg, post: pg.id, nomPage: pg.nom, montant: +a.montant, jours: a.jours, km: a.km, lieu: a.lieu, but: a.but, debut: a.debut, etat: 'demande', par: (me() || {}).id || '', parNom: S.user.nom, le: new Date().toISOString(), accords: [] };
+    document.getElementById('modal-root').innerHTML = '';
+    act(() => mutate(d => { const x = d.publications.find(y => y.id === p.id); (x.boosts = x.boosts || []).push(bo); }, `a demandé un boost de ${bo.montant} € pour « ${p.titre} »`), 'Demande envoyée').then(() => setTimeout(() => notify(boostVeut(bo), `Boost à accorder : ${bo.montant} €`, pubById(p.id), `${esc(S.user.nom)} demande un boost de <b>${eur(bo.montant)}</b> sur ${bo.jours} jours pour cette publication.`), 1200)); });
+}
+function boostVoir(p, b) {
+  const hors = boostHors(b), dlg = boostBoite('Accorder ce boost ?', `Demandé par ${b.parNom} le ${fmtD(b.le.slice(0, 10))}`, `
+    <div class="bpub"><b>${esc(p.titre)}</b><p>${esc(((p.textes || {}).facebook || '').slice(0, 220))}${((p.textes || {}).facebook || '').length > 220 ? '…' : ''}</p><small>${nf(p.portee || 0)} personnes · ${nf(p.interactions || 0)} interactions jusqu'ici</small></div>
+    ${boostDetail(b)}${boostSuivi(monthKey(b.debut), +b.montant, b.id)}
+    ${hors ? `<div class="notice">${ic('alert', 18)}<span>Cette demande dépasse les limites fixées : elle demande aussi l'accord de ${esc(pname(boostPresident()))}.</span></div>` : `<div class="notice okn">${ic('check', 18)}<span>Dans les limites fixées : ${eur(boostR().max)} par boost et ${eur(boostR().mois)} par mois.</span></div>`}
+    <label class="fl bref" hidden>Pourquoi refuser ?<textarea rows="3" data-bmo maxlength="500"></textarea></label>
+    <div class="acts"><div><button type="button" class="btn d" data-non>Refuser</button><button type="button" class="btn p" data-oui>${ic('check', 15)}Accorder ${eur(b.montant)}</button></div></div>`);
+  dlg.querySelector('[data-oui]').onclick = () => { document.getElementById('modal-root').innerHTML = ''; boostMaj(p.id, b.id, x => { if (!boostMoi(x)) throw { msg: 'Cette demande n\'attend plus votre accord.' }; (x.accords = x.accords || []).push({ par: me().id, le: new Date().toISOString() }); if (!boostAttend(x).length) x.etat = 'accord'; }, `a accordé le boost de ${b.montant} € pour « ${p.titre} »`, 'Boost accordé').then(() => setTimeout(() => notify([b.par], 'Boost accordé : ' + p.titre, pubById(p.id), `${esc(S.user.nom)} a accordé le boost de <b>${eur(b.montant)}</b>.`), 1200)); };
+  dlg.querySelector('[data-non]').onclick = () => { const z = dlg.querySelector('.bref'), t = z.querySelector('textarea'); if (z.hidden) { z.hidden = false; t.focus(); dlg.querySelector('[data-non]').textContent = 'Confirmer le refus'; return; } if (!t.value.trim()) { toast('Indiquez le motif du refus.', true); return; } document.getElementById('modal-root').innerHTML = ''; boostMaj(p.id, b.id, x => { if (!boostMoi(x)) throw { msg: 'Cette demande n\'attend plus votre accord.' }; x.etat = 'refus'; x.motif = t.value.trim(); }, `a refusé le boost de « ${p.titre} »`, 'Boost refusé').then(() => setTimeout(() => notify([b.par], 'Boost refusé : ' + p.titre, pubById(p.id), `${esc(S.user.nom)} n'a pas accordé ce boost.`, '<b>Motif :</b> ' + esc(t.value.trim())), 1200)); };
+}
+function boostLancer(p, b) {
+  const L = [['Objectif', { voir: 'Plus de vues ou d\'interactions', reagir: 'Plus d\'interactions', message: 'Plus de messages' }[b.but]], ['Zone', `${b.lieu} + ${b.km} km`], ['Durée', `${b.jours} jours`], ['Budget total', eur(b.montant)]];
+  const dlg = boostBoite('Lancer le boost sur Facebook', b.nomPage, `<ol class="bet"><li><b>Ouvrez la publication</b><span>Le paiement se fait sur Facebook, avec le compte publicitaire de l'association.</span><a class="btn p" href="${esc(boostLien(b))}" target="_blank" rel="noopener">${ic('link', 15)}Ouvrir sur Facebook</a></li><li><b>Touchez « Booster la publication » et recopiez</b><div class="bcop">${L.map(([k, v]) => `<div class="kv"><span>${k}</span><b>${esc(v)}</b></div>`).join('')}</div></li><li><b>Revenez ici une fois le boost lancé</b><span>La dépense de ${eur(b.montant)} sera ajoutée au budget, au poste « Publicité en ligne ».</span></li></ol><div class="acts"><div><button type="button" class="btn" data-ax>Plus tard</button><button type="button" class="btn p" data-ok>${ic('check', 15)}C'est lancé</button></div></div>`);
+  dlg.querySelector('[data-ok]').onclick = () => { document.getElementById('modal-root').innerHTML = ''; boostMaj(p.id, b.id, (x, pu, d) => { if (x.etat !== 'accord') throw { msg: 'Ce boost n\'est plus à lancer.' }; x.etat = 'lance'; x.debut = today(); x.dep = uid(); d.depenses.push({ id: x.dep, libelle: 'Boost Facebook : ' + pu.titre, date: today(), montant: +x.montant, fournisseur: 'Meta', statut: 'commande', poste: d.reglages.postes.some(z => z.id === 'pub') ? 'pub' : d.reglages.postes[0].id, marque: pu.marque, campagne: pu.campagne || '', par: S.user.nom }); }, `a lancé le boost de ${b.montant} € pour « ${p.titre} »`, 'Boost lancé, dépense ajoutée au budget'); };
+}
+function boostFin(p, b) {
+  openForm({ title: 'Résultat du boost', submit: 'Enregistrer', fields: [{ n: 'x', t: 'info', html: '<p class="muted" style="margin:0;font-size:13.5px">Ces chiffres se trouvent sur Facebook, dans « Voir les résultats » sous la publication.</p>' }, { n: 'reel', l: 'Montant réellement payé (€)', t: 'number', step: '0.01', req: 1 }, { n: 'vues', l: 'Personnes touchées en plus', t: 'number' }, { n: 'reac', l: 'Réactions en plus', t: 'number' }], values: { reel: b.montant },
+    onSubmit: v => boostMaj(p.id, b.id, (x, pu, d) => { x.etat = 'fini'; x.reel = +v.reel || 0; x.vues = +v.vues || 0; x.reac = +v.reac || 0; const z = d.depenses.find(y => y.id === x.dep); if (z) { z.montant = x.reel; z.statut = 'paye'; } }, `a saisi le résultat du boost de « ${p.titre} »`, 'Résultat enregistré, budget mis à jour') });
+}
+const boostDe = el => { const p = pubById(el.dataset.id); return [p, (p.boosts || []).find(b => b.id === el.dataset.b)]; };
+function boostReglages() {
+  const r = boostR();
+  openForm({ title: 'Règles des boosts', fields: [{ n: 'accord', l: 'Qui donne l\'accord ?', t: 'select', o: [['', 'À désigner'], ...D().personnes.filter(x => x.role !== 'demandeur').map(x => [x.id, x.nom])], full: 1 }, { n: 'max', l: 'Maximum par boost (€)', t: 'number', req: 1 }, { n: 'mois', l: 'Maximum par mois (€)', t: 'number', req: 1 }, { n: 'x', t: 'info', html: '<p class="muted" style="margin:0;font-size:13.5px">Au-delà de ces montants, l\'accord du président est demandé en plus.</p>' }], values: r, onSubmit: v => act(() => mutate(d => { d.reglages.boost = { accord: v.accord, max: +v.max || 0, mois: +v.mois || 0 }; }, 'a modifié les règles des boosts'), 'Règles enregistrées') });
+}
+const boostParam = adm => { if (!BOOST_ACTIF) return ''; const r = boostR(); return `<section class="card">${hd('Boosts Facebook', null, null, adm ? `<button class="btn sm" data-a="boostReglages">${ic('edit', 14)}</button>` : '')}<div class="kv"><span>Accord obligatoire</span><b>${esc(pname(r.accord) || 'à désigner')}</b></div><div class="kv"><span>Maximum par boost</span><b>${eur(r.max)}</b></div><div class="kv"><span>Maximum par mois</span><b>${eur(r.mois)}</b></div><p class="muted" style="margin:0;font-size:12.5px">Au-delà, l'accord du président est demandé en plus. Aucune carte bancaire n'est enregistrée ici.</p></section>`; };
 
 
 /* ---------- Formulaires ---------- */
@@ -2921,11 +3053,12 @@ const A = {
     if (p.env && p.statut === 'prog' && envActif(p)) { if (confirm('Cette publication est confiée au relais. Elle sera retirée à son prochain passage, si elle n\'est pas déjà parue. Continuer ?')) act(async () => { await envRetire(p); await mutate(d => { const x = d.publications.find(y => y.id === p.id); x.statut = 'redac'; x.approbations = []; delete x.fb; x.env.retrait = true; }, `a repassé « ${p.titre} » en rédaction`); }, 'Repassée en rédaction : retrait demandé au relais'); return; }
     if (p.fb && p.fb.id && p.statut === 'prog' && !confirm('Cette publication est programmée sur Facebook. Elle va être retirée de Facebook si vous êtes connecté ; sinon supprimez-la dans Meta Business Suite. Continuer ?')) return; fbUnschedule(p).then(ok => editPub(p.id, x => { const was = x.statut; x.statut = 'redac'; x.approbations = []; if (was !== 'pub') delete x.fb; }, `a repassé « ${p.titre} » en rédaction`, p.fb && p.fb.id && !ok ? 'Repassée en rédaction : pensez à supprimer le post programmé dans Meta Business Suite' : 'Repassée en rédaction')); },
   resPub: el => { const p = pubById(PID(el)); const auto = Object.entries(p.stats || {}).map(([k, v]) => `${CANAUX[k][0]} : ${(+v.portee || 0).toLocaleString('fr-FR')} personnes, ${(+v.interactions || 0).toLocaleString('fr-FR')} interactions (récupéré le ${fmtD(v.maj)})`).join('<br>'); openForm({ title: 'Résultats de la publication', fields: [...(auto ? [{ n: 'a', t: 'info', html: `<p style="margin:0;font-size:13px"><b>Récupéré automatiquement</b><br>${auto}</p>` }] : []), { n: 'portee', l: auto ? 'Personnes touchées sur les autres canaux (TikTok, site…)' : 'Personnes touchées (couverture)', t: 'number' }, { n: 'interactions', l: 'Interactions (réactions, commentaires, partages, clics)', t: 'number' }, { n: 'x', t: 'info', html: '<p class="muted" style="margin:0;font-size:13px">Pour les canaux non reliés : chiffres à relever dans TikTok, LinkedIn ou sur le site, quelques jours après la publication.</p>' }], values: p.manuel || {}, onSubmit: v => editPub(p.id, x => { x.manuel = { portee: v.portee, interactions: v.interactions }; recalcPub(x); }, `a saisi les résultats de « ${p.titre} »`, 'Résultats enregistrés') }); },
-  delPub: el => { const p = pubById(PID(el)); if (confirm('Supprimer la publication « ' + p.titre + ' » ?')) act(async () => { if (envActif(p)) await envRetire(p); else if (p.fb && p.fb.id && p.statut === 'prog' && !(await fbUnschedule(p))) toast('Pensez à supprimer aussi le post programmé dans Meta Business Suite.', true); await mutate(d => { d.publications = d.publications.filter(x => x.id !== p.id); const ids = Object.values(p.postIds || {}); if (ids.length) { d.reglages.meta = d.reglages.meta || {}; d.reglages.meta.ignores = ((d.reglages.meta.ignores || []).concat(ids)).slice(-500); } }, `a supprimé la publication « ${p.titre} »`); go('#/publications'); }, 'Publication supprimée'); },
+  delPub: el => { const p = pubById(PID(el)); if (confirm('Supprimer la publication « ' + p.titre + ' » ?')) act(async () => { if (envActif(p)) await envRetire(p); else if (p.fb && p.fb.id && p.statut === 'prog' && !(await fbUnschedule(p))) toast('Pensez à supprimer aussi le post programmé dans Meta Business Suite.', true); await mutate(d => { d.publications = d.publications.filter(x => x.id !== p.id); const ids = ['facebook', 'instagram'].flatMap(k => pubPosts(p, k)); if (ids.length) { d.reglages.meta = d.reglages.meta || {}; d.reglages.meta.ignores = ((d.reglages.meta.ignores || []).concat(ids)).slice(-500); } }, `a supprimé la publication « ${p.titre} »`); go('#/publications'); }, 'Publication supprimée'); },
   pubCanaux: el => { const p = pubById(PID(el)); openForm({ title: 'Où publier', fields: [{ n: 'cibles', l: 'Pages, comptes et supports (Ctrl ou appui long pour en choisir plusieurs)', t: 'multi', o: cibleOpts(), full: 1, req: 1 }], values: { cibles: pubCibles(p) }, onSubmit: v => editPub(p.id, x => { x.cibles = v.cibles; x.canaux = canauxOf(v.cibles); x.textes = x.textes || {}; const src = Object.values(x.textes).find(t => t) || ''; x.canaux.forEach(k => { if (x.textes[k] == null) x.textes[k] = src; }); }, `a changé la diffusion de « ${p.titre} »`) }); },
   editPubMeta: el => { const p = pubById(PID(el)); openForm({ title: 'Diffusion', fields: [{ n: 'marque', l: 'Marque', t: 'select', o: D().reglages.marques.map(m => [m.id, m.nom]) }, { n: 'redacteur', l: 'Rédaction', t: 'select', html: personOpts(p.redacteur, 'Non attribuée') }, { n: 'date', l: 'Date', t: 'date' }, { n: 'heure', l: 'Heure', t: 'time' }, { n: 'campagne', l: 'Campagne', t: 'select', html: campOpts(p.campagne) }, { n: 'theme', l: 'Thème', t: 'select', o: [['', 'Automatique (selon le texte)'], ...D().reglages.themes.map(t => [t.id, t.nom])] }, { n: 'cout', l: 'Coût (€), ex. publicité sponsorisée', t: 'number' }, ...((p.canaux || []).includes('facebook') ? [{ n: 'lfb', l: 'Lien du post Facebook (une fois publié)', t: 'url', full: 1 }] : []), ...((p.canaux || []).includes('instagram') ? [{ n: 'lig', l: 'Lien du post Instagram (une fois publié)', t: 'url', full: 1 }] : [])], values: Object.assign({}, p, { lfb: (p.liens || {}).facebook || '', lig: (p.liens || {}).instagram || '' }), onSubmit: v => editPub(p.id, x => { const { lfb, lig, ...rest } = v; Object.assign(x, rest); x.liens = x.liens || {}; if (lfb !== undefined) x.liens.facebook = lfb; if (lig !== undefined) x.liens.instagram = lig; }, `a modifié la diffusion de « ${p.titre} »`, 'Enregistré') }); },
   copyFrom: el => { const p = pubById(PID(el)), tab = curTab(p); const src = (p.canaux || []).filter(k => k !== tab && ((p.textes || {})[k] || '').trim()); if (!src.length) { toast('Aucun autre canal n\'a encore de texte.', true); return; } openForm({ title: 'Reprendre le texte d\'un autre canal', submit: 'Reprendre', fields: [{ n: 'src', l: 'Canal', t: 'select', o: src.map(k => [k, CANAUX[k][0]]) }], onSubmit: v => editPub(p.id, x => { x.textes[tab] = x.textes[v.src]; }) }); },
   gabarit: el => { const p = pubById(PID(el)), tab = curTab(p); openForm({ title: 'Partir d\'un gabarit', submit: 'Utiliser', fields: [{ n: 'g', l: 'Gabarit', t: 'select', o: [['__marque', 'Modèle ' + marque(p.marque).nom], ...Object.entries(GABARITS).map(([k, v]) => [k, v[0]])] }, { n: 'x', t: 'info', html: '<p class="muted" style="margin:0;font-size:13px">Le texte actuel de ce canal sera remplacé.</p>' }], onSubmit: v => editPub(p.id, x => { x.textes[tab] = v.g === '__marque' ? modeleTexte(x.marque) : GABARITS[v.g][1]; }) }); },
+  boostDem: el => boostDem(pubById(PID(el))), boostVoir: el => boostVoir(...boostDe(el)), boostLancer: el => boostLancer(...boostDe(el)), boostFin: el => boostFin(...boostDe(el)), boostReglages,
   aide: el => aideOuvre(pubById(PID(el))), apercuMail: el => apercuOuvre(pubById(PID(el))),
   copyText: el => { const p = pubById(PID(el)); copy((p.textes || {})[curTab(p)] || '', 'Texte copié : collez-le dans ' + CANAUX[curTab(p)][0]); },
   addComment: el => { const i = document.getElementById('cmt'); const t = i && i.value.trim(); if (!t) return; editPub(PID(el), x => { (x.comments = x.comments || []).push({ par: S.user.nom, q: new Date().toISOString(), t }); }, 'a commenté une publication'); },
