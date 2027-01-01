@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 36.1;
+const APP_VERSION = 36.2;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -101,6 +101,7 @@ const ICON = {
   download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5M12 15V3"/>',
   copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
   link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
+  spark: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15.5l.8 2 .2.2 2 .8-2 .8-.2.2-.8 2-.8-2-.2-.2-2-.8 2-.8.2-.2z"/>',
   eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>'
 };
 const ic = (n, s = 18, c = 'currentColor') => `<svg class="i" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n]}</svg>`;
@@ -158,7 +159,7 @@ const DemoStore = {
   async direct(m) { return m.webUrl && m.webUrl.startsWith('data:') ? m.webUrl : ''; },
   async grand(m) { return m.thumb || ''; },
   async listProjets() { return [{ id: 'demo1', nom: '2026-001 Ecole de secourisme' }, { id: 'demo2', nom: '2026-002 Ressourcerie d\'Envermeu' }]; },
-  async sendMail(to) { DemoStore.sent = (DemoStore.sent || []).concat([to]); },
+  async sendMail(to, subject, html, pj) { DemoStore.sent = (DemoStore.sent || []).concat([to]); if (pj) try { localStorage.setItem('assdca_com_mail', JSON.stringify({ to, subject, html, pj })); } catch (e) { /* trop lourd pour l'essai */ } },
   async blob(m) { if (!m.webUrl || !m.webUrl.startsWith('data:')) return null; return (await fetch(m.webUrl)).blob(); },
   async remove() { /* rien en démonstration */ },
   async listAccess() { const db = this.db(); return db.acc || [{ id: 'own', roles: ['owner'], nom: 'Utilisateur démo', email: 'demo@assdca.local', type: 'user' }]; },
@@ -194,9 +195,9 @@ const GraphStore = {
     try { return (await this.app.acquireTokenSilent(req)).accessToken; }
     catch (e) { try { return (await this.app.acquireTokenPopup(req)).accessToken; } catch (e2) { throw { code: 'mailconsent', msg: 'Autorisation d\'envoi d\'e-mails refusée ou fenêtre bloquée.' }; } }
   },
-  async sendMail(to, subject, html) {
+  async sendMail(to, subject, html, pj) {
     const tok = await this.mailToken();
-    const r = await fetch(G + '/me/sendMail', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ message: { subject, body: { contentType: 'HTML', content: html }, toRecipients: to.map(a => ({ emailAddress: { address: a } })) }, saveToSentItems: true }) });
+    const r = await fetch(G + '/me/sendMail', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ message: { subject, body: { contentType: 'HTML', content: html }, toRecipients: to.map(a => ({ emailAddress: { address: a } })), ...(pj && pj.length ? { attachments: pj } : {}) }, saveToSentItems: true }) });
     if (!r.ok) { let msg = ''; try { msg = (await r.json()).error.message; } catch (e) { /* vide */ } throw { code: r.status, msg }; }
   },
   async gf(path, opt = {}) {
@@ -828,12 +829,13 @@ function vPublication() {
       <textarea class="titlein" rows="2" data-pf="titre" aria-label="Titre" ${ro ? 'disabled' : ''}>${esc(p.titre)}</textarea>
       <div class="chips">${actions}</div>${envLignes(p)}
       <div class="ctabs">${(p.canaux || []).map(k => `<button class="ctab${k === tab ? ' on' : ''}" data-a="ptab" data-v="${k}">${cchip(k, 18)}${CANAUX[k][0]}${pubCibles(p).filter(c => cibleCanal(c) === k && c.startsWith('c:')).length > 1 ? ` <small class="muted">×${pubCibles(p).filter(c => cibleCanal(c) === k).length}</small>` : ''}</button>`).join('')}${ro ? '' : `<button class="ctab add" data-a="pubCanaux" data-id="${p.id}">Où publier…</button>`}</div>
+      ${tab && !ro && !envActif(p) ? `<button class="aidb${txt.trim() ? '' : ' vide'}" data-a="aide" data-id="${p.id}">${ic('spark', 20)}<span><b>Aide-moi à écrire</b><small>Dites ce que vous voulez exprimer, l'application propose des textes</small></span></button>` : ''}
       ${tab ? `<label class="fl">Texte pour ${CANAUX[tab][0]}<textarea data-pt="${tab}" rows="9" ${ro || envActif(p) ? 'disabled' : ''} placeholder="Rédigez le texte de ce canal…">${esc(txt)}</textarea></label>
       <div class="chips" style="font-size:12px;color:#475467;align-items:center"><span class="ccount">${txt.length} caractères${lim ? ' sur ' + lim.toLocaleString('fr-FR') : ''}</span>${ro ? '' : `<button class="btn sm" data-a="copyFrom" data-id="${p.id}">Reprendre le texte d'un autre canal</button><button class="btn sm" data-a="gabarit" data-id="${p.id}">Partir d'un gabarit</button>`}<button class="btn sm" data-a="copyText" data-id="${p.id}">${ic('copy', 14)}Copier</button></div>
       <p class="tone"><b>Ton ${esc(mq.nom)} :</b> ${esc(mq.ton || '')}</p>` : empty('Choisissez au moins un canal avec « + Canal ».')}
       <div class="mgrid">${medias.map(m => `<div class="mcell">${mthumb(m, 96)}${ro ? '' : `<button class="mrm" data-a="unlinkMedia" data-id="${p.id}" data-m="${m.id}" aria-label="Retirer">✕</button>`}</div>`).join('')}${ro ? '' : `<button class="mpick" data-a="pickMedia" data-id="${p.id}">${ic('image', 20)}Depuis la médiathèque</button><button class="mpick" data-a="uploadPubMedia" data-id="${p.id}">${ic('upload', 20)}Déposer un fichier</button>`}</div>
     </section>
-    <div class="col">${tab ? `<span class="slab">Aperçu</span>${preview}` : ''}</div>
+    <div class="col">${tab ? `<div class="slabr"><span class="slab">Aperçu</span><button class="btn sm" data-a="apercuMail" data-id="${p.id}">${ic('mail', 14)}Envoyer par e-mail</button></div>${preview}` : ''}</div>
     <div class="col">
       <section class="card">${hd('Diffusion', null, null, ro ? '' : `<button class="btn sm" data-a="editPubMeta" data-id="${p.id}">${ic('edit', 14)}Modifier</button>`)}
         ${[['Date et heure', p.date ? fmtD(p.date) + (p.heure ? ' à ' + p.heure : '') : '—'], ['Où', pubCibles(p).map(c => esc(cibleLabel(c))).join('<br>') || '—'], ['Rédaction', pname(p.redacteur) || '—'], ['Approbation', esc(validateur) + (approvers(mq).length > 1 ? (mq.regle === 'tous' ? ' (tous)' : ' (un seul suffit)') : '')], ['Campagne', camp ? `<a href="#/campagne/${camp.id}">${esc(camp.nom)}</a>` : '—'], ['Coût', p.cout ? eur(p.cout) : '—'], ...(p.fb && p.fb.id && !p.env ? [['Facebook', p.statut === 'pub' ? 'publié automatiquement' : `programmé pour le ${new Date(p.fb.pour).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}`]] : [])].map(([a, b]) => `<div class="kv"><span>${a}</span><b>${b}</b></div>`).join('')}
@@ -2416,11 +2418,11 @@ function envPlan(p, seulement) {
   return { fb, ig, quand: q.toISOString(), vite: q.getTime() < now + 45 * 60000, img, notes };
 }
 // L'image est refaite en JPEG (seul format accepté par Instagram), à une taille raisonnable
-async function envJpeg(m) {
+async function envJpeg(m, max = 2048, q = 0.9) {
   let b; try { b = await store.blob(m); } catch (e) { b = null; } if (!b) throw { msg: `L'image « ${m.titre || m.name} » n'a pas pu être lue : rien n'a été envoyé.` };
-  const i = await createImageBitmap(b, { imageOrientation: 'from-image' }), k = Math.min(1, 2048 / Math.max(i.width, i.height)), c = document.createElement('canvas'); c.width = Math.round(i.width * k); c.height = Math.round(i.height * k);
+  const i = await createImageBitmap(b, { imageOrientation: 'from-image' }), k = Math.min(1, max / Math.max(i.width, i.height)), c = document.createElement('canvas'); c.width = Math.round(i.width * k); c.height = Math.round(i.height * k);
   const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(i, 0, 0, c.width, c.height);
-  const o = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9)); if (!o || o.size > 8e6) throw { msg: 'L\'image est trop lourde pour être envoyée.' }; return o;
+  const o = await new Promise(r => c.toBlob(r, 'image/jpeg', q)); if (!o || o.size > 8e6) throw { msg: 'L\'image est trop lourde pour être envoyée.' }; return o;
 }
 async function envDepose(p, plan, approb) {
   const n = 'e' + uid() + Date.now().toString(36);
@@ -2483,6 +2485,142 @@ Object.assign(metaActions, {
     act(async () => { const env = await envDepose(p, plan, [...new Set((p.approbations || []).map(a => emailDe(a.par)).concat([S.user.email]).filter(Boolean))]); await mutate(d => { const x = d.publications.find(y => y.id === p.id); env.comptes = Object.assign({}, x.env.comptes, env.comptes); x.env = env; }, `a renvoyé « ${p.titre} » au relais`); }, 'Confiée à nouveau au relais');
   }
 });
+
+/* ---------- Aide à la rédaction : quelques questions, trois textes composés avec les mots saisis, et une demande prête à coller dans une IA ---------- */
+const AIDE_T = {
+  evt: ['Un événement', ['✨ Une belle date à noter !', '📣 À noter dans votre agenda', '📣 Bloquez la date !'], 'venir'],
+  bout: ['Du nouveau en boutique', ['💛 Du nouveau dans nos boutiques !', '🛍️ Nouveautés en boutique', '🛍️ Ça vient d\'arriver !'], 'venir'],
+  hor: ['Horaires ou fermeture', ['ℹ️ Un petit changement à noter', 'ℹ️ Information pratique', '⏰ Attention, changement !'], ''],
+  ben: ['Recherche de bénévoles', ['💙 Et si vous nous rejoigniez ?', '🤝 Nous recherchons des bénévoles', '🙌 Envie de vous rendre utile ?'], 'rejoindre', ['💙 Et si tu nous rejoignais ?', '🤝 Nous recherchons des bénévoles', '🙌 Envie de te rendre utile ?']],
+  mis: ['Retour sur une mission', ['🚑 Retour en images', '🚑 Nos secouristes sur le terrain', '🚑 Sur le terrain, à vos côtés !'], ''],
+  merci: ['Un remerciement', ['🙏 Un immense merci !', '🙏 Merci à toutes et à tous', '👏 Bravo et merci !'], ''],
+  cons: ['Un conseil, un bon réflexe', ['💡 Un petit réflexe qui change tout', '💡 Le bon réflexe', '💡 Le réflexe à avoir !'], 'partager'],
+  autre: ['Autre chose', ['', '', ''], '']
+};
+const AIDE_TON = [['0', 'Chaleureux'], ['1', 'Sobre'], ['2', 'Dynamique']];
+const AIDE_PUB = [['', 'Tout le monde'], ['clients', 'Clients des boutiques'], ['benevoles', 'Bénévoles'], ['jeunes', 'Jeunes et parents'], ['partenaires', 'Partenaires']];
+const AIDE_SALUT = { '': 'Bonjour à toutes et à tous,', clients: 'À toutes nos clientes et tous nos clients,', benevoles: 'À toutes et tous nos bénévoles,', jeunes: 'Aux jeunes et à leurs parents,', partenaires: 'À nos partenaires,' };
+const AIDE_ACT = [['', 'Rien de particulier'], ['venir', 'Venir'], ['ecrire', 'Nous écrire'], ['rejoindre', 'Nous rejoindre'], ['site', 'Aller sur le site'], ['partager', 'Partager']];
+const aideSite = p => ((D().reglages.comptes || []).find(c => c.canal === 'site' && c.marque === p.marque) || {}).nom || 'assdca.fr';
+const aideLieux = p => String((marque(p.marque).modele || {}).infos || '').split('\n').map(x => x.replace(/\s*·\s*/g, ', ').trim()).filter(x => /\d/.test(x) && !/horaires/i.test(x)).slice(0, 4);
+const aideNet = t => { const s = String(t || '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim(); return s ? s[0].toUpperCase() + s.slice(1) : ''; };
+const aidePhrase = t => { const s = aideNet(t); return s && !/[.!?…:)»]$|\p{Extended_Pictographic}\uFE0F?$/u.test(s) ? s + '.' : s; };
+function aideDef(p) { const t = ((marque(p.marque).ton || '') + '').toLowerCase(); return { type: 'evt', quoi: '', plus: '', quand: '', ou: '', pub: '', ton: /sobre|factuel/.test(t) ? '1' : /motivant|dynami/.test(t) ? '2' : '0', tu: '', act: 'venir', recu: '' }; }
+function aideAppel(a, p) {
+  const tu = a.tu === '1', n = +a.ton, site = aideSite(p);
+  return { venir: tu ? ['On t\'attend !', 'Nous t\'attendons.', 'Viens nous voir !'][n] : ['On vous attend avec plaisir !', 'Nous vous attendons.', 'Venez nous voir !'][n],
+    ecrire: tu ? '📩 Une question ? Écris-nous en message privé.' : '📩 Une question ? Écrivez-nous en message privé.',
+    rejoindre: tu ? '📩 Rejoins-nous : écris-nous en message privé.' : '📩 Rejoignez-nous : écrivez-nous en message privé.',
+    site: `👉 Toutes les informations sur ${site}`, partager: tu ? '🔁 Partage autour de toi, merci !' : '🔁 Partagez autour de vous, merci !' }[a.act] || '';
+}
+// Trois versions composées avec les mots de la personne : rien n'est inventé
+function aideTextes(a, p) {
+  const quoi = aidePhrase(a.quoi); if (!quoi) return [];
+  const T = AIDE_T[a.type] || AIDE_T.autre, acc = ((a.tu === '1' && T[3]) || T[1])[+a.ton] || '', plus = aidePhrase(a.plus), quand = aideNet(a.quand), ou = aideNet(a.ou), appel = aideAppel(a, p), mq = marque(p.marque);
+  const tags = String((mq.modele || {}).hashtags || '').match(/#[\p{L}\p{N}_]+/gu) || [], j = l => l.filter(Boolean).join('\n\n');
+  const infos = [quand && '📅 ' + quand, ou && '📍 ' + ou].filter(Boolean).join('\n');
+  const prem = (quoi.match(/^[\s\S]*?[.!?…](?=\s|$)/) || [quoi])[0];
+  const sign = p.marque === 'assdca' ? 'ASSDCA · Secourir, Aider, Protéger' : 'L\'équipe ' + (/^Les /.test(mq.nom) ? 'des ' + mq.nom.slice(4) : mq.nom);
+  return [
+    ['Court', 'Va à l\'essentiel', j([acc, prem, infos, appel, tags.slice(0, 2).join(' ')])],
+    ['Complet', 'Le bon équilibre pour Facebook', j([acc, quoi, plus, infos, appel, tags.slice(0, 4).join(' ')])],
+    ['Détaillé', 'Avec salutation et signature', j([acc, a.tu === '1' ? '' : AIDE_SALUT[a.pub] || AIDE_SALUT[''], quoi, plus, infos && 'En pratique :\n' + infos, appel, a.ton === '0' ? 'Merci pour votre soutien, et à très bientôt !'.replace('votre', a.tu === '1' ? 'ton' : 'votre') : '', sign, tags.slice(0, 5).join(' ')])]
+  ].filter((x, i, l) => l.findIndex(y => y[2] === x[2]) === i);
+}
+function aideDemande(a, p, tab) {
+  const mq = marque(p.marque), L = (o, v) => (o.find(x => x[0] === v) || [])[1], lim = CANAUX[tab][3];
+  return ['Tu aides le service communication de l\'ASSDCA (Association de Sauvetage et de Secourisme Dieppe Côte d\'Albâtre, association loi 1901). Écris en français une publication pour ' + CANAUX[tab][0] + '.', '',
+    'Marque : ' + mq.nom, mq.ton && 'Ton habituel de la marque : ' + mq.ton, 'Sujet : ' + AIDE_T[a.type][0], 'Ce que je veux dire : ' + aideNet(a.quoi), a.plus && 'Détail à mettre en valeur : ' + aideNet(a.plus), a.quand && 'Quand : ' + aideNet(a.quand), a.ou && 'Où : ' + aideNet(a.ou),
+    'Public : ' + L(AIDE_PUB, a.pub), 'Ton souhaité : ' + L(AIDE_TON, a.ton).toLowerCase() + ', en ' + (a.tu === '1' ? 'tutoyant' : 'vouvoyant') + ' le lecteur', a.act && 'Ce que le lecteur doit faire : ' + L(AIDE_ACT, a.act).toLowerCase() + (a.act === 'site' ? ' (' + aideSite(p) + ')' : ''), (mq.modele || {}).hashtags && 'Mots-clés habituels : ' + mq.modele.hashtags, '',
+    'Consignes :', '- Propose 3 versions différentes : une courte, une équilibrée, une plus détaillée.', '- Structure : une accroche d\'une ligne, 3 à 5 lignes de texte, un appel à l\'action, 3 à 5 mots-clés à la fin.', lim && lim < 5000 && `- ${lim} caractères au maximum.`, '- N\'invente aucune date, aucun chiffre, aucun horaire, aucun prix ni aucun nom. S\'il manque une information importante, pose la question au lieu de la deviner.', '- Phrases simples, quelques émojis au plus, pas de jargon.'].filter(x => x || x === '').join('\n');
+}
+function aideListe(a, p) {
+  const l = aideTextes(a, p);
+  return l.length ? l.map(([n, d, t], i) => `<article class="aprop"><header><b>${n}</b><small>${d} · ${t.length} caractères</small></header><p>${esc(t).replace(/\n/g, '<br>')}</p><button type="button" class="btn sm p" data-au="${i}">${ic('check', 14)}Utiliser ce texte</button></article>`).join('') : `<div class="avide">${ic('edit', 26)}<b>Vos textes apparaîtront ici</b><span>Écrivez ce que vous voulez dire, même en quelques mots.</span></div>`;
+}
+function aideOuvre(p) {
+  const tab = curTab(p); if (!tab) { toast('Choisissez d\'abord où publier.', true); return; }
+  const a = (S.aide = S.aide || {})[p.id] = S.aide[p.id] || aideDef(p), root = document.getElementById('modal-root'), mq = marque(p.marque), lieux = aideLieux(p);
+  const ch = (k, l, t) => `<fieldset class="aq"><legend>${t}</legend><div class="chips">${l.map(([v, n]) => `<button type="button" class="fchip${a[k] === v ? ' on' : ''}" data-ak="${k}" data-v="${esc(v)}" aria-pressed="${a[k] === v}">${esc(n)}</button>`).join('')}</div></fieldset>`;
+  root.innerHTML = `<div class="ovl" data-close="1"><div class="dlg aide" role="dialog" aria-modal="true" aria-label="Aide à la rédaction">
+    <div class="ahd"><div><h2>Aide à la rédaction</h2><p>${mchip(p.marque, 1)} ${cchip(tab, 18)} ${CANAUX[tab][0]}</p></div><button type="button" class="axx" data-ax aria-label="Fermer">✕</button></div>
+    <div class="agr"><form class="afo" autocomplete="off">
+      ${ch('type', Object.entries(AIDE_T).map(([k, v]) => [k, v[0]]), 'De quoi voulez-vous parler ?')}
+      <label class="fl">Que voulez-vous dire ?<textarea data-ai="quoi" rows="4" maxlength="2000" placeholder="Ex. : nous organisons une braderie de vêtements d'hiver, tout à petit prix">${esc(a.quoi)}</textarea></label>
+      <label class="fl">Un détail qui donne envie ? <span class="muted">facultatif</span><input data-ai="plus" maxlength="600" value="${esc(a.plus)}" placeholder="Ex. : les bénéfices financent nos missions de secours"></label>
+      <div class="a2"><label class="fl">Quand ?<input data-ai="quand" maxlength="160" value="${esc(a.quand)}" placeholder="Ex. : samedi 16 janvier, de 10 h à 17 h"></label><label class="fl">Où ?<input data-ai="ou" maxlength="200" value="${esc(a.ou)}" placeholder="Ex. : 8 rue Léon Rogé, Dieppe"></label></div>
+      ${lieux.length ? `<div class="chips alx">${lieux.map(x => `<button type="button" class="btn sm" data-al="${esc(x)}">${esc(x.split(',')[0])}</button>`).join('')}</div>` : ''}
+      ${ch('act', AIDE_ACT, 'Que doivent faire les lecteurs ?')}${ch('pub', AIDE_PUB, 'À qui parlez-vous ?')}
+      <div class="a2">${ch('ton', AIDE_TON, 'Sur quel ton ?')}${ch('tu', [['', 'Vous'], ['1', 'Tu']], 'Vous ou tu ?')}</div>
+      <button type="button" class="btn p avoir" data-av>Voir les textes proposés</button>
+    </form>
+    <div class="ares"><h3>Textes proposés</h3><p class="muted anote">Composés avec vos mots : rien n'est inventé. Vous pourrez tout modifier ensuite.</p><div data-alist>${aideListe(a, p)}</div>
+      <section class="aia"><h3>${ic('spark', 18)}Aller plus loin avec une IA</h3><p>Pour un texte plus travaillé, copiez votre demande et collez-la dans l'assistant que vous utilisez, par exemple Claude.</p>
+      <div class="chips"><button type="button" class="btn" data-ac>${ic('copy', 15)}Copier ma demande</button><a class="btn" href="https://claude.ai/new" target="_blank" rel="noopener">${ic('link', 15)}Ouvrir Claude</a></div>
+      <label class="fl">Collez ici le texte que vous avez choisi<textarea data-ai="recu" rows="4" maxlength="8000">${esc(a.recu)}</textarea></label><button type="button" class="btn p" data-ar>Utiliser ce texte</button>
+      <p class="awarn">${ic('alert', 15)}<span>N'écrivez jamais le nom d'une victime, d'un bénéficiaire ou d'un mineur. Vérifiez toujours les dates, les prix et les horaires.</span></p></section></div></div></div></div>`;
+  const dlg = root.querySelector('.dlg'), liste = dlg.querySelector('[data-alist]'), maj = () => { liste.innerHTML = aideListe(a, p); };
+  const pose = t => { const q = pubById(p.id), av = ((q.textes || {})[tab] || '').trim(); if (!t.trim()) { toast('Collez d\'abord un texte.', true); return; } if (av && av !== t.trim() && !confirm('Remplacer le texte actuel de ' + CANAUX[tab][0] + ' ?')) return; root.innerHTML = ''; editPub(p.id, x => { x.textes = x.textes || {}; x.textes[tab] = t.trim(); }, `a rédigé « ${p.titre} » avec l'aide à la rédaction`, 'Texte repris : relisez-le et modifiez-le librement'); };
+  root.querySelector('.ovl').addEventListener('mousedown', e => { if (e.target.dataset.close) root.innerHTML = ''; });
+  dlg.querySelector('form').onsubmit = e => e.preventDefault();
+  dlg.addEventListener('input', e => { const k = e.target.dataset.ai; if (!k) return; a[k] = e.target.value; if (k !== 'recu') maj(); });
+  dlg.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return; const d = b.dataset;
+    if (d.ak) { a[d.ak] = d.v; const marqueOn = k => dlg.querySelectorAll(`[data-ak="${k}"]`).forEach(x => { const on = x.dataset.v === a[k]; x.classList.toggle('on', on); x.setAttribute('aria-pressed', on); }); if (d.ak === 'type') { a.act = AIDE_T[d.v][2]; marqueOn('act'); } marqueOn(d.ak); maj(); }
+    else if (d.al) { a.ou = d.al; dlg.querySelector('[data-ai=ou]').value = d.al; maj(); }
+    else if (d.au) pose(aideTextes(a, p)[+d.au][2]);
+    else if ('ax' in d) root.innerHTML = '';
+    else if ('av' in d) { if (!a.quoi.trim()) { toast('Écrivez d\'abord ce que vous voulez dire.', true); dlg.querySelector('[data-ai=quoi]').focus(); return; } dlg.querySelector('.ares').scrollIntoView({ behavior: 'smooth' }); }
+    else if ('ac' in d) { if (!a.quoi.trim()) { toast('Écrivez d\'abord ce que vous voulez dire.', true); return; } copy(aideDemande(a, p, tab), 'Demande copiée : collez-la dans votre assistant'); }
+    else if ('ar' in d) pose(a.recu);
+  });
+}
+/* ---------- Aperçu envoyé par e-mail, depuis la messagerie de la personne connectée ---------- */
+const mailOk = m => /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[a-z]{2,}$/i.test(m), dansAsso = m => /@assdca\.fr$/i.test(m);
+function apercuHtml(p, mot, photo, lien) {
+  const mq = marque(p.marque), blocs = []; (p.canaux || []).forEach(k => { const t = ((p.textes || {})[k] || '').trim(), b = blocs.find(x => x.t === t); b ? b.c.push(k) : blocs.push({ t, c: [k] }); });
+  const ou = pubCibles(p).map(cibleLabel).join(', '), quand = p.date ? fmtLong(p.date) + (p.heure ? ' à ' + p.heure : '') : 'date à définir', vid = (p.medias || []).map(id => D().medias.find(m => m.id === id)).some(m => m && m.type === 'video');
+  const etat = p.statut === 'pub' ? ['Publiée', '#067647', '#E3F4EA'] : p.statut === 'prog' ? ['Approuvée, pas encore publiée', '#6941C6', '#F0EBFC'] : ['Aperçu, pas encore publié', '#93370D', '#FEF3DC'];
+  return `<div style="background:#F1F4F4;padding:20px 10px;font-family:'Open Sans',Arial,sans-serif;color:#26324A"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;margin:0 auto">
+  <tr><td style="background:#1C1C68;color:#fff;padding:18px 22px;border-radius:12px 12px 0 0;font-family:Montserrat,Arial,sans-serif;font-size:18px;font-weight:bold">Aperçu de publication<div style="font:13px Arial,sans-serif;color:#D5D7EE;padding-top:3px">ASSDCA · service communication</div></td></tr>
+  ${mot ? `<tr><td style="background:#fff;padding:18px 22px 0;font-size:15px;line-height:1.55">${esc(mot).replace(/\n/g, '<br>')}<div style="padding-top:10px;color:#475467">${esc(S.user.nom)}</div></td></tr>` : ''}
+  <tr><td style="background:#fff;padding:18px 22px"><span style="display:inline-block;background:${etat[2]};color:${etat[1]};font-size:12px;font-weight:bold;padding:4px 10px;border-radius:12px">${etat[0]}</span>
+  <div style="font-family:Montserrat,Arial,sans-serif;font-size:20px;font-weight:bold;color:#1C1C68;padding:10px 0 4px">${esc(p.titre)}</div><div style="font-size:13px;color:#475467;line-height:1.5">${esc(mq.nom)} · ${esc(quand)}${ou ? '<br>' + esc(ou) : ''}</div></td></tr>
+  ${blocs.map((b, i) => `<tr><td style="background:#fff;padding:0 22px 18px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #DDE1E6;border-radius:10px"><tr><td style="padding:14px 16px 4px;font-size:13px;color:#475467"><b style="color:#26324A">${esc(compteName(p, b.c[0]) || mq.nom)}</b><br>${b.c.map(k => CANAUX[k][0]).join(', ')}</td></tr><tr><td style="padding:8px 16px 14px;font-size:15px;line-height:1.5">${esc(b.t || 'Texte à venir.').replace(/\n/g, '<br>')}</td></tr>${photo && !i ? '<tr><td><img src="cid:photo" alt="Photo de la publication" width="554" style="display:block;width:100%;height:auto;border-radius:0 0 9px 9px"></td></tr>' : ''}</table></td></tr>`).join('')}
+  ${vid ? '<tr><td style="background:#fff;padding:0 22px 18px;font-size:13px;color:#475467">Une vidéo accompagne cette publication ; elle n\'est pas jointe à ce message.</td></tr>' : ''}${lien ? `<tr><td style="background:#fff;padding:0 22px 20px"><a href="${esc(lien)}" style="display:inline-block;background:#1C1C68;color:#fff;text-decoration:none;font-weight:bold;font-size:14px;padding:11px 18px;border-radius:8px">Ouvrir dans Communication</a></td></tr>` : ''}
+  <tr><td style="background:#fff;border-radius:0 0 12px 12px;border-top:1px solid #EAECF0;padding:12px 22px;font-size:12px;color:#667085">${p.statut === 'pub' ? '' : 'Document de travail : merci de ne pas le diffuser. '}ASSDCA · Secourir, Aider, Protéger</td></tr></table></div>`;
+}
+function apercuOuvre(p) {
+  const root = document.getElementById('modal-root'), choisis = new Set(), gens = D().personnes.filter(x => x.email && x.email.toLowerCase() !== S.user.email).sort((a, b) => a.nom.localeCompare(b.nom, 'fr')), img = envImage(p);
+  // Photo préparée dès l'ouverture : l'envoi part ensuite sans attendre
+  let echec = false; const photo = img ? envJpeg(img, 1200, 0.85).then(b => new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = ko; r.readAsDataURL(b); })).catch(() => { echec = true; return ''; }) : Promise.resolve('');
+  root.innerHTML = `<div class="ovl" data-close="1"><div class="dlg apm" role="dialog" aria-modal="true" aria-label="Envoyer l'aperçu par e-mail"><div class="ahd"><div><h2>Envoyer l'aperçu par e-mail</h2><p>« ${esc(p.titre)} »</p></div><button type="button" class="axx" data-ax aria-label="Fermer">✕</button></div>
+    ${gens.length ? `<fieldset class="aq"><legend>À qui ?</legend><div class="chips">${gens.map(x => `<button type="button" class="fchip" data-m="${esc(x.email)}" aria-pressed="false">${esc(x.nom)}</button>`).join('')}</div></fieldset>` : ''}
+    <label class="fl">${gens.length ? 'Une autre adresse ?' : 'Adresse e-mail'} <span class="muted">séparez plusieurs adresses par une virgule</span><input type="text" inputmode="email" autocapitalize="none" autocomplete="off" data-autre placeholder="prenom.nom@exemple.fr"></label>
+    <label class="fl">Votre message<textarea data-mot rows="3" maxlength="1500">Bonjour,\n\nVoici l'aperçu de notre prochaine publication. Dites-moi ce que vous en pensez.</textarea></label>
+    <p class="muted" style="margin:0;font-size:13px">L'e-mail contient le texte${img ? ', la photo' : ''}, la date et les Pages. Il part de votre messagerie Microsoft et reste dans vos éléments envoyés.</p>
+    <div class="acts"><div><button type="button" class="btn" data-ax>Annuler</button><button type="button" class="btn p" data-go>${ic('send', 15)}Envoyer</button></div></div></div></div>`;
+  const dlg = root.querySelector('.dlg'), mot = dlg.querySelector('[data-mot]'); if (p.statut === 'pub') mot.value = 'Bonjour,\n\nVoici notre dernière publication.';
+  root.querySelector('.ovl').addEventListener('mousedown', e => { if (e.target.dataset.close) root.innerHTML = ''; });
+  dlg.addEventListener('click', async e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if ('ax' in b.dataset) { root.innerHTML = ''; return; }
+    if (b.dataset.m) { const m = b.dataset.m, on = !choisis.has(m); on ? choisis.add(m) : choisis.delete(m); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); return; }
+    if (!('go' in b.dataset) || b.disabled) return;
+    const plus = dlg.querySelector('[data-autre]').value.split(/[,;\s]+/).filter(Boolean), faux = plus.find(m => !mailOk(m)); if (faux) { toast(`L'adresse « ${faux} » n'est pas complète.`, true); return; }
+    const to = [...new Set([...choisis, ...plus].map(m => m.toLowerCase()))]; if (!to.length) { toast('Choisissez au moins une personne.', true); return; } if (to.length > 15) { toast('15 destinataires au maximum.', true); return; }
+    const hors = to.filter(m => !dansAsso(m)); if (hors.length && p.statut !== 'pub' && !confirm(`${hors.join(', ')} : adresse extérieure à l'association. Lui envoyer cet aperçu pas encore publié ?`)) return;
+    b.disabled = true; b.textContent = 'Envoi…';
+    try {
+      if (store.mailToken) await store.mailToken();
+      const ph = await photo; if (echec && !confirm('La photo n\'a pas pu être lue. Envoyer l\'aperçu sans la photo ?')) { b.disabled = false; b.textContent = 'Envoyer'; return; }
+      const q = pubById(p.id) || p, connus = to.every(m => D().personnes.some(x => (x.email || '').toLowerCase() === m));
+      await store.sendMail(to, 'Aperçu : ' + q.titre, apercuHtml(q, mot.value.trim(), !!ph, connus ? appUrl() + '#/publication/' + q.id : ''), ph ? [{ '@odata.type': '#microsoft.graph.fileAttachment', name: 'photo.jpg', contentType: 'image/jpeg', contentBytes: ph, contentId: 'photo', isInline: true }] : []);
+      root.innerHTML = ''; toast(`Aperçu envoyé à ${to.length > 1 ? to.length + ' personnes' : (D().personnes.find(x => (x.email || '').toLowerCase() === to[0]) || {}).nom || to[0]}`);
+      mutate(() => {}, `a envoyé l'aperçu de « ${q.titre} » à ${to.map(m => (D().personnes.find(x => (x.email || '').toLowerCase() === m) || {}).nom || (dansAsso(m) ? m : 'une adresse extérieure')).join(', ')}`, { lenient: true }).catch(() => {});
+    } catch (e2) { b.disabled = false; b.textContent = 'Envoyer'; toast(e2 && e2.code === 'mailconsent' ? 'Autorisez l\'envoi d\'e-mails dans la fenêtre Microsoft, puis recommencez.' : 'L\'e-mail n\'est pas parti. Vérifiez votre connexion et recommencez.', true); }
+  });
+}
 
 
 /* ---------- Formulaires ---------- */
@@ -2788,6 +2926,7 @@ const A = {
   editPubMeta: el => { const p = pubById(PID(el)); openForm({ title: 'Diffusion', fields: [{ n: 'marque', l: 'Marque', t: 'select', o: D().reglages.marques.map(m => [m.id, m.nom]) }, { n: 'redacteur', l: 'Rédaction', t: 'select', html: personOpts(p.redacteur, 'Non attribuée') }, { n: 'date', l: 'Date', t: 'date' }, { n: 'heure', l: 'Heure', t: 'time' }, { n: 'campagne', l: 'Campagne', t: 'select', html: campOpts(p.campagne) }, { n: 'theme', l: 'Thème', t: 'select', o: [['', 'Automatique (selon le texte)'], ...D().reglages.themes.map(t => [t.id, t.nom])] }, { n: 'cout', l: 'Coût (€), ex. publicité sponsorisée', t: 'number' }, ...((p.canaux || []).includes('facebook') ? [{ n: 'lfb', l: 'Lien du post Facebook (une fois publié)', t: 'url', full: 1 }] : []), ...((p.canaux || []).includes('instagram') ? [{ n: 'lig', l: 'Lien du post Instagram (une fois publié)', t: 'url', full: 1 }] : [])], values: Object.assign({}, p, { lfb: (p.liens || {}).facebook || '', lig: (p.liens || {}).instagram || '' }), onSubmit: v => editPub(p.id, x => { const { lfb, lig, ...rest } = v; Object.assign(x, rest); x.liens = x.liens || {}; if (lfb !== undefined) x.liens.facebook = lfb; if (lig !== undefined) x.liens.instagram = lig; }, `a modifié la diffusion de « ${p.titre} »`, 'Enregistré') }); },
   copyFrom: el => { const p = pubById(PID(el)), tab = curTab(p); const src = (p.canaux || []).filter(k => k !== tab && ((p.textes || {})[k] || '').trim()); if (!src.length) { toast('Aucun autre canal n\'a encore de texte.', true); return; } openForm({ title: 'Reprendre le texte d\'un autre canal', submit: 'Reprendre', fields: [{ n: 'src', l: 'Canal', t: 'select', o: src.map(k => [k, CANAUX[k][0]]) }], onSubmit: v => editPub(p.id, x => { x.textes[tab] = x.textes[v.src]; }) }); },
   gabarit: el => { const p = pubById(PID(el)), tab = curTab(p); openForm({ title: 'Partir d\'un gabarit', submit: 'Utiliser', fields: [{ n: 'g', l: 'Gabarit', t: 'select', o: [['__marque', 'Modèle ' + marque(p.marque).nom], ...Object.entries(GABARITS).map(([k, v]) => [k, v[0]])] }, { n: 'x', t: 'info', html: '<p class="muted" style="margin:0;font-size:13px">Le texte actuel de ce canal sera remplacé.</p>' }], onSubmit: v => editPub(p.id, x => { x.textes[tab] = v.g === '__marque' ? modeleTexte(x.marque) : GABARITS[v.g][1]; }) }); },
+  aide: el => aideOuvre(pubById(PID(el))), apercuMail: el => apercuOuvre(pubById(PID(el))),
   copyText: el => { const p = pubById(PID(el)); copy((p.textes || {})[curTab(p)] || '', 'Texte copié : collez-le dans ' + CANAUX[curTab(p)][0]); },
   addComment: el => { const i = document.getElementById('cmt'); const t = i && i.value.trim(); if (!t) return; editPub(PID(el), x => { (x.comments = x.comments || []).push({ par: S.user.nom, q: new Date().toISOString(), t }); }, 'a commenté une publication'); },
   pickMedia: el => { const p = pubById(PID(el)); if (!D().medias.length) { toast('La médiathèque est vide : utilisez « Déposer un fichier ».', true); return; } openForm({ title: 'Médias de la publication', fields: [{ n: 'medias', l: 'Médiathèque', t: 'multi', o: D().medias.slice().sort((a, b) => (b.date || '').localeCompare(a.date || '')).map(m => [m.id, (m.titre || m.name) + ' · ' + marque(m.marque).nom + (m.droits !== 'ok' ? ' (droits à vérifier)' : '')]), full: 1 }], values: p, onSubmit: v => editPub(p.id, x => { x.medias = v.medias; }, `a choisi les médias de « ${p.titre} »`) }); },
