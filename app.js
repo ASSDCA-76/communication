@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 35.3;
+const APP_VERSION = 35.4;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -125,7 +125,7 @@ const byDate = k => (a, b) => (a[k] || '9999').localeCompare(b[k] || '9999');
 function toast(msg, err) {
   const t = document.getElementById('toast');
   t.textContent = msg; t.className = 'on' + (err ? ' err' : '');
-  clearTimeout(toast._t); toast._t = setTimeout(() => { t.className = ''; }, err ? 5000 : 2600);
+  clearTimeout(toast._t); toast._t = setTimeout(() => { t.className = ''; }, err ? Math.max(5000, String(msg).length * 70) : 2600);
 }
 
 /* ---------- Stockage : mode démonstration ---------- */
@@ -1757,7 +1757,7 @@ async function livePages() {
   if (!out.length) throw { msg: 'Votre compte Facebook n\'a accès à aucune des Pages reliées.' };
   return out;
 }
-async function pageById(pageId) { const pg = (await livePages()).find(x => x.id === pageId); if (!pg) throw { msg: 'Votre compte Facebook n\'a pas accès à cette Page.' }; return pg; }
+async function pageById(pageId) { const pg = (await livePages()).find(x => x.id === pageId); if (!pg) { const l = linkedPages().find(x => x.pageId === pageId); throw { msg: `Votre compte Facebook n'a pas accès à la Page « ${(l && l.pageName) || pageId} ».` }; } return pg; }
 const FB_F = 'id,message,created_time,permalink_url,status_type,attachments{media_type,type},shares,reactions.summary(total_count).limit(0),comments.summary(total_count).limit(0)';
 const IG_F = 'id,caption,timestamp,permalink,like_count,comments_count,media_type,media_product_type';
 const mapFb = page => x => ({ id: x.id, canal: 'facebook', compte: 'fb_' + page.id, page, date: x.created_time, text: x.message || '', permalink: x.permalink_url, inter: ((x.reactions && x.reactions.summary.total_count) || 0) + ((x.comments && x.comments.summary.total_count) || 0) + ((x.shares && x.shares.count) || 0),
@@ -2069,11 +2069,30 @@ async function fbScheduleOne(p, page, blob) {
   if (!r.ok || j.error) { const e = j.error || {}; if (e.code === 190) { Meta.logout(); throw { code: 'metalogin', msg: 'Connexion Facebook expirée : reconnectez-vous puis approuvez de nouveau.' }; } throw { msg: `Facebook a refusé la programmation sur « ${page.name} » : ` + (e.error_user_msg || e.message || r.status) }; }
   return { pageId: page.id, id: j.post_id || j.id, image: !!blob };
 }
+const fbDelete = async (id, token) => { try { const r = await fetch(`https://graph.facebook.com/${META_V}/${id}?access_token=${encodeURIComponent(token)}`, { method: 'DELETE' }); return r.ok; } catch (e) { return false; } };
+/* Une page a échoué : retire les envois déjà programmés, pour pouvoir recommencer sans doublon */
+async function fbAnnule(pages, posts, page, e) {
+  const nom = x => `« ${x.name} »`;
+  const reste = [];
+  for (const x of posts) { const pg = pages.find(y => y.id === x.pageId); if (!(await fbDelete(x.id, pg.access_token))) reste.push(nom(pg)); }
+  let msg = (e && e.msg) || `Pas de réponse de Facebook pour ${nom(page)}.`;
+  if (!/[.!?]$/.test(msg)) msg += '.';
+  if (!e || !e.msg) reste.push(nom(page)); // réponse perdue : le post a pu être créé quand même
+  if (reste.length) msg += ` Avant de recommencer, vérifiez dans Meta Business Suite qu'il ne reste pas de post programmé sur ${reste.join(', ')}.`;
+  else msg += posts.length ? ' Les envois déjà faits sur les autres pages ont été annulés : rien n\'est programmé, vous pouvez recommencer.' : ' Rien n\'est programmé.';
+  return { code: e && e.code, msg };
+}
 async function fbSchedule(p) {
   const targets = fbTargets(p);
   const blob = await fbBlob(p);
+  // Accès à toutes les pages vérifié avant le premier envoi
+  const pages = [];
+  for (const t of targets) pages.push(await pageById(t.pageId));
   const posts = [];
-  for (const t of targets) posts.push(await fbScheduleOne(p, await pageById(t.pageId), blob));
+  for (const page of pages) {
+    try { posts.push(await fbScheduleOne(p, page, blob)); }
+    catch (e) { throw await fbAnnule(pages, posts, page, e); }
+  }
   return { id: posts[0].id, posts, pour: fbWhen(p).toISOString(), le: new Date().toISOString(), par: S.user.nom, image: posts.some(x => x.image) };
 }
 async function fbUnschedule(p) {
