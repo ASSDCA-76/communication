@@ -863,6 +863,9 @@ textarea.titlein{resize:none;field-sizing:content;line-height:1.25;font-family:M
 .dot-e{flex:none;width:11px;height:11px;border-radius:50%}.dot-e.v{background:#079455}.dot-e.o{background:#DC6803}.dot-e.r{background:#D92D20}
 .etat{flex:none;font-size:12px;font-weight:700}.etat.v{color:#067647}.etat.o{color:#B54708}.etat.r{color:#B42318}
 .cause{display:block;margin-top:2px}.cause.o{color:#B54708}.cause.r{color:#B42318}
+
+/* Publication par le relais */
+.envb{display:flex;flex-direction:column;gap:8px;background:#F1F4F4;border-radius:12px;padding:12px 14px;font-size:13px}.envb.ko{background:#FDECEA}.envb small{color:#475467;font-size:12px}.envl{display:flex;gap:8px;align-items:flex-start}.envl>span:nth-child(2){flex:1;min-width:0}.envl small{display:block}.envl em{font-style:normal;font-weight:700;flex:none;text-align:right;max-width:45%}.envb .btn{align-self:flex-start}
 .notice.okn{background:#E3F4EA;color:#067647}
 .notice .i{flex:none;margin-top:1px}
 .dlg.chx{max-width:460px;gap:12px}

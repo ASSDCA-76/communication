@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 35.5;
+const APP_VERSION = 36;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -167,6 +167,10 @@ const DemoStore = {
   async revoke(id) { const db = this.db(); db.acc = (db.acc || []).filter(x => x.id !== id); this.put(db); },
   async relay(etag) { const t = localStorage.getItem('assdca_com_relais'); if (!t) return null; const r = JSON.parse(t); return r.date === etag ? { etag } : { etag: r.date, data: r }; },
   async relayAccess() { /* rien en démonstration */ },
+  envois() { try { return JSON.parse(localStorage.getItem('assdca_com_envois')) || {}; } catch (e) { return {}; } },
+  async relayPut(chemin, corps) { const e = this.envois(); e[chemin] = typeof corps === 'string' ? corps : `image ${corps.type} ${corps.size}`; localStorage.setItem('assdca_com_envois', JSON.stringify(e)); },
+  async relayRegles() { const t = this.envois()['regles.json']; return t ? { texte: t, par: S.user.email } : null; },
+  async relaySuivi() { const t = localStorage.getItem('assdca_com_suivi'); return t ? { etag: t.length + '', data: JSON.parse(t) } : null; },
   async relayOuvert() { return localStorage.getItem('assdca_com_relaisok') === '1'; },
   async relayOuvrir() { localStorage.setItem('assdca_com_relaisok', '1'); },
   async getPhoto() { return null; },
@@ -348,12 +352,21 @@ const GraphStore = {
     if (await this.relayOuvert(it)) return;
     await this.gf(`/drives/${this.driveId}/items/${it.id}/permissions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ roles: ['write'], grantedToV2: { application: { id: CFG.relaisAppId, displayName: 'Relais Communication' } } }) });
   },
+  relayUrl(p) { return `/drives/${this.driveId}/items/${this.rootId}:/Relais/${p.split('/').map(x => this.enc(x)).join('/')}`; },
+  relayPut(chemin, corps, type) { return this.gf(this.relayUrl(chemin) + ':/content', { method: 'PUT', headers: { 'Content-Type': type }, body: corps }); },
+  async relayLis(chemin, etag) {
+    const it = await this.gf(this.relayUrl(chemin), { nullOn404: true, quiet: true }); if (!it) return null; if (etag && it.eTag === etag) return { etag };
+    const dl = it['@microsoft.graph.downloadUrl'], r = dl ? await fetch(dl, { cache: 'no-store' }) : await this.gf(`/drives/${this.driveId}/items/${it.id}/content`, { raw: true, quiet: true }); if (!r.ok) throw { code: r.status };
+    return { etag: it.eTag, texte: await r.text(), par: String(((it.lastModifiedBy || {}).user || {}).email || '').toLowerCase() };
+  },
+  relayRegles() { return this.relayLis('regles.json'); },
+  async relaySuivi(etag) { const f = await this.relayLis('suivi.json', etag); return f && f.texte ? { etag: f.etag, data: JSON.parse(f.texte) } : f; },
   // Le dossier « Relais » a ses propres droits : on y répercute les arrivées et les départs
   async relayAccess(email, add) {
     const it = await this.gf(`/drives/${this.driveId}/items/${this.rootId}:/Relais`, { nullOn404: true });
     if (!it) return;
     const u = `/drives/${this.driveId}/items/${it.id}`;
-    if (add) { await this.gf(u + '/invite', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ recipients: [{ email }], roles: ['read'], requireSignIn: true, sendInvitation: false }) }); return; }
+    if (add) { await this.gf(u + '/invite', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ recipients: [{ email }], roles: ['write'], requireSignIn: true, sendInvitation: false }) }); return; }
     for (const p of (await this.gf(u + '/permissions')).value) { const g = p.grantedToV2 || {}, x = g.user || g.siteUser || {}; if (!p.inheritedFrom && (x.email || '').toLowerCase() === email.toLowerCase()) await this.gf(`${u}/permissions/${p.id}`, { method: 'DELETE' }); }
   },
   async getPhoto(email) {
@@ -436,7 +449,14 @@ function normalize(d) {
   const c = d.reglages.charte; ['logos', 'documents', 'couleurs', 'regles'].forEach(k => { if (!c[k]) c[k] = defCharte()[k]; });
   delete d.demandes;
   const seen = new Set();
-  d.publications = d.publications.filter(p => { if (!p.importe) return true; const k = [p.date, p.heure, (p.canaux || []).slice().sort().join('+'), Object.values(p.textes || {}).join(' ').replace(/\s+/g, ' ').trim().slice(0, 120)].join('|'); if (seen.has(k)) return false; seen.add(k); return true; });
+  // Doublon d'import = même post Facebook ou Instagram. Le même message sur deux Pages reste deux publications
+  const vusId = new Set();
+  d.publications = d.publications.filter(p => {
+    if (!p.importe) return true;
+    const ids = Object.values(p.postIds || {}).filter(Boolean), k = [p.date, p.heure, (p.canaux || []).slice().sort().join('+'), Object.values(p.textes || {}).join(' ').replace(/\s+/g, ' ').trim().slice(0, 120)].join('|');
+    if (ids.length ? ids.some(x => vusId.has(x)) : seen.has(k)) return false;
+    ids.forEach(x => vusId.add(x)); seen.add(k); return true;
+  });
   d.publications.forEach(p => { if (!p.manuel && !p.stats && (p.portee || p.interactions)) p.manuel = { portee: p.portee || '', interactions: p.interactions || '', migre: true }; });
   return d;
 }
@@ -492,10 +512,10 @@ const cchip = (k, s = 22) => { const c = CANAUX[k]; return c ? `<span class="cn"
 const pill = (x) => `<span class="pill" style="color:${x[1]};background:${x[2]}">${x[0]}</span>`;
 const pst = k => pill(PSTAT[k] || PSTAT.idee);
 // Approuvée mais rien d'envoyé à Facebook : elle ne paraîtra pas toute seule
-const surFb = p => !!(p.fb && p.fb.id);
+const surFb = p => !!(p.fb && p.fb.id) || (!!p.env && !p.env.retrait);
 const aLaMain = p => p.statut === 'prog' && !surFb(p);
 const MAIN = ['À publier à la main', '#93370D', '#FEF3DC'];
-const pstp = p => aLaMain(p) ? pill(MAIN) : pst(p.statut);
+const pstp = p => p.statut === 'prog' && p.env && !p.env.retrait && ['refus', 'erreur'].includes(p.env.etat) ? pill(['Non partie', '#B42318', '#FDECEA']) : aLaMain(p) ? pill(MAIN) : pst(p.statut);
 const empty = t => `<div class="empty">${t}</div>`;
 const opts = (list, sel) => list.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(sel) ? ' selected' : ''}>${esc(l)}</option>`).join('');
 const marqueOpts = sel => opts(D().reglages.marques.map(m => [m.id, m.nom]), sel);
@@ -582,7 +602,7 @@ function shell(content, crumb) {
         ${isAdmin() ? `<a href="#/parametres" class="btn only-m" aria-label="Paramètres" style="padding:0 10px">${ic('settings', 18)}</a>` : `<button class="btn only-m" data-a="logout" aria-label="Se déconnecter" style="padding:0 10px">${ic('logout', 18)}</button>`}
       </div>
     </header>
-    <main class="content">${guardBar()}${metaBar()}${content}</main>
+    <main class="content">${guardBar()}${envBar()}${metaBar()}${content}</main>
   </div>
 </div>
 <nav class="bottomnav" aria-label="Navigation">${mob.slice(0, 2).map(x => item(x, 22)).join('')}<button class="badd" data-a="addMenu" aria-label="Créer">${ic('plus', 26)}</button>${mob.slice(2).map(x => item(x, 22)).join('')}<a href="#" data-a="navMenu" class="${['medias', 'campagnes', 'presse', 'newsletter', 'stats', 'budget', 'charte', 'calendrier'].includes(sec) && !mob.some(x => x[0] === sec) ? 'on' : ''}">${ic('grid', 22)}<span>Menu</span></a></nav>`;
@@ -757,7 +777,7 @@ function vPublications() {
   const f = S.filt;
   const ps = D().publications.filter(p => !f.marque || p.marque === f.marque);
   const cols = [['idee', ['idee']], ['redac', ['redac', 'revoir']], ['valid', ['valid']], ['prog', ['prog']], ['pub', ['pub']]];
-  const card = p => `<div class="kc" draggable="${isCom()}" data-drag="${p.id}" data-a="openPub" data-id="${p.id}">${p.statut === 'revoir' || aLaMain(p) ? pstp(p) : ''}${p.statut === 'valid' ? `<span class="vby">${(p.approbations || []).length ? (p.approbations.length + ' approbation' + (p.approbations.length > 1 ? 's' : '') + ' · ') : ''}En attente : ${esc(pendingApprovers(p).map(id => pname(id).split(' ')[0]).join(', ') || approverNames(marque(p.marque)))}</span>` : ''}<b>${esc(p.titre)}</b><span class="cns">${(p.canaux || []).map(c => cchip(c, 18)).join('')}</span><div class="ln">${mchip(p.marque, 1)}<span style="display:flex;align-items:center;gap:6px">${p.redacteur ? av(p.redacteur, 20) : ''}<span class="${late(p) ? 'late' : ''}">${p.date ? fmtDs(p.date) + (p.heure ? ' ' + p.heure : '') : '—'}</span></span></div></div>`;
+  const card = p => `<div class="kc" draggable="${isCom()}" data-drag="${p.id}" data-a="openPub" data-id="${p.id}">${p.statut === 'revoir' || aLaMain(p) || (p.env && p.statut === 'prog' && ['refus', 'erreur'].includes(p.env.etat)) ? pstp(p) : ''}${p.statut === 'valid' ? `<span class="vby">${(p.approbations || []).length ? (p.approbations.length + ' approbation' + (p.approbations.length > 1 ? 's' : '') + ' · ') : ''}En attente : ${esc(pendingApprovers(p).map(id => pname(id).split(' ')[0]).join(', ') || approverNames(marque(p.marque)))}</span>` : ''}<b>${esc(p.titre)}</b><span class="cns">${(p.canaux || []).map(c => cchip(c, 18)).join('')}</span><div class="ln">${mchip(p.marque, 1)}<span style="display:flex;align-items:center;gap:6px">${p.redacteur ? av(p.redacteur, 20) : ''}<span class="${late(p) ? 'late' : ''}">${p.date ? fmtDs(p.date) + (p.heure ? ' ' + p.heure : '') : '—'}</span></span></div></div>`;
   const pubRecent = ps.filter(p => p.statut === 'pub').sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   const kan = cols.map(([k, sts]) => { const items = ps.filter(p => sts.includes(p.statut)).sort((a, b) => (a.date || '9').localeCompare(b.date || '9')); const n = items.length;
     return `<section class="kcol" data-drop="${k}"><h3>${pst(k)}<span class="muted" style="font-weight:400">${n}</span></h3>${k === 'pub' ? pubByYear(pubRecent, card) : items.map(card).join('')}${k === 'idee' && isCom() ? '<button class="btn ghost sm" data-a="newPub" data-st="idee">+ Idée</button>' : ''}</section>`; }).join('');
@@ -790,12 +810,12 @@ function vPublication() {
   if (!ro) {
     if (['idee', 'redac', 'revoir'].includes(p.statut)) actions = `<button class="btn p" data-a="submitPub" data-id="${p.id}">${ic('send', 15)}Soumettre à validation</button>`;
     if (p.statut === 'valid') actions = '';
-    if (p.statut === 'prog') actions = `<button class="btn p" data-a="donePub" data-id="${p.id}">${ic('check', 15)}Marquer comme publiée</button><button class="btn" data-a="backPub" data-id="${p.id}">Repasser en rédaction</button>`;
+    if (p.statut === 'prog') actions = `${envActif(p) ? '' : `<button class="btn p" data-a="donePub" data-id="${p.id}">${ic('check', 15)}Marquer comme publiée</button>`}<button class="btn" data-a="backPub" data-id="${p.id}">Repasser en rédaction</button>`;
     if (p.statut === 'pub') actions = `<button class="btn" data-a="resPub" data-id="${p.id}">${ic('chart', 15)}Saisir les résultats</button><button class="btn" data-a="backPub" data-id="${p.id}">Rouvrir</button>`;
   }
   if (p.statut === 'valid') actions = (canValidate(p) ? `<button class="btn p" data-a="validPub" data-id="${p.id}">${ic('check', 15)}Approuver</button><button class="btn" data-a="refusePub" data-id="${p.id}">Renvoyer avec un commentaire</button>` : '') + (pend.length || !approvers(mq).length ? `<span class="pill" style="color:#B54708;background:#FEF0E1">En attente de ${esc(pend.length ? pend.map(pname).join(mq.regle === 'tous' ? ', ' : ' ou ') : validateur)}</span>` : '');
   const autres = (p.canaux || []).filter(k => k !== 'facebook' || !surFb(p)).map(k => CANAUX[k][0]).join(', ');
-  const diff = p.statut !== 'prog' ? '' : `<div class="notice${surFb(p) ? ' okn' : ''}">${ic(surFb(p) ? 'check' : 'alert', 18)}<span>${surFb(p)
+  const diff = p.statut !== 'prog' || (p.env && !p.env.retrait) ? '' : `<div class="notice${surFb(p) ? ' okn' : ''}">${ic(surFb(p) ? 'check' : 'alert', 18)}<span>${surFb(p)
     ? `<b>Programmée sur Facebook</b> le ${fmtD(p.date)} à ${esc(p.heure || '10:00')}${(p.fb.posts || []).length > 1 ? ', sur ' + p.fb.posts.length + ' pages' : ''}.${autres ? ` <b>À publier à la main :</b> ${esc(autres)}.` : ''}`
     : `<b>À publier à la main</b>${autres ? ' sur ' + esc(autres) : ''} : rien ne part automatiquement. Une fois en ligne, cliquez sur « Marquer comme publiée ».${(p.canaux || []).includes('facebook') ? ' Pour que Facebook la publie seul, repassez-la en rédaction, puis approuvez-la de nouveau.' : ''}`}</span></div>`;
   const appr = (p.approbations || []).map(a => `<div class="kv"><span>${ic('check', 13)} ${esc(a.nom)}</span><b>${fmtD(a.le)}</b></div>`).join('');
@@ -806,9 +826,9 @@ function vPublication() {
       <div class="chips">${mchip(p.marque)}${pstp(p)}${p.importe ? '<span class="pill" style="color:#475467;background:#F2F4F7">Importée de Meta</span>' : ''}${late(p) ? '<span class="late" style="font-size:12.5px">Date dépassée</span>' : ''}</div>
       ${diff}
       <textarea class="titlein" rows="2" data-pf="titre" aria-label="Titre" ${ro ? 'disabled' : ''}>${esc(p.titre)}</textarea>
-      <div class="chips">${actions}</div>
+      <div class="chips">${actions}</div>${envLignes(p)}
       <div class="ctabs">${(p.canaux || []).map(k => `<button class="ctab${k === tab ? ' on' : ''}" data-a="ptab" data-v="${k}">${cchip(k, 18)}${CANAUX[k][0]}${pubCibles(p).filter(c => cibleCanal(c) === k && c.startsWith('c:')).length > 1 ? ` <small class="muted">×${pubCibles(p).filter(c => cibleCanal(c) === k).length}</small>` : ''}</button>`).join('')}${ro ? '' : `<button class="ctab add" data-a="pubCanaux" data-id="${p.id}">Où publier…</button>`}</div>
-      ${tab ? `<label class="fl">Texte pour ${CANAUX[tab][0]}<textarea data-pt="${tab}" rows="9" ${ro ? 'disabled' : ''} placeholder="Rédigez le texte de ce canal…">${esc(txt)}</textarea></label>
+      ${tab ? `<label class="fl">Texte pour ${CANAUX[tab][0]}<textarea data-pt="${tab}" rows="9" ${ro || envActif(p) ? 'disabled' : ''} placeholder="Rédigez le texte de ce canal…">${esc(txt)}</textarea></label>
       <div class="chips" style="font-size:12px;color:#475467;align-items:center"><span class="ccount">${txt.length} caractères${lim ? ' sur ' + lim.toLocaleString('fr-FR') : ''}</span>${ro ? '' : `<button class="btn sm" data-a="copyFrom" data-id="${p.id}">Reprendre le texte d'un autre canal</button><button class="btn sm" data-a="gabarit" data-id="${p.id}">Partir d'un gabarit</button>`}<button class="btn sm" data-a="copyText" data-id="${p.id}">${ic('copy', 14)}Copier</button></div>
       <p class="tone"><b>Ton ${esc(mq.nom)} :</b> ${esc(mq.ton || '')}</p>` : empty('Choisissez au moins un canal avec « + Canal ».')}
       <div class="mgrid">${medias.map(m => `<div class="mcell">${mthumb(m, 96)}${ro ? '' : `<button class="mrm" data-a="unlinkMedia" data-id="${p.id}" data-m="${m.id}" aria-label="Retirer">✕</button>`}</div>`).join('')}${ro ? '' : `<button class="mpick" data-a="pickMedia" data-id="${p.id}">${ic('image', 20)}Depuis la médiathèque</button><button class="mpick" data-a="uploadPubMedia" data-id="${p.id}">${ic('upload', 20)}Déposer un fichier</button>`}</div>
@@ -816,7 +836,7 @@ function vPublication() {
     <div class="col">${tab ? `<span class="slab">Aperçu</span>${preview}` : ''}</div>
     <div class="col">
       <section class="card">${hd('Diffusion', null, null, ro ? '' : `<button class="btn sm" data-a="editPubMeta" data-id="${p.id}">${ic('edit', 14)}Modifier</button>`)}
-        ${[['Date et heure', p.date ? fmtD(p.date) + (p.heure ? ' à ' + p.heure : '') : '—'], ['Où', pubCibles(p).map(c => esc(cibleLabel(c))).join('<br>') || '—'], ['Rédaction', pname(p.redacteur) || '—'], ['Approbation', esc(validateur) + (approvers(mq).length > 1 ? (mq.regle === 'tous' ? ' (tous)' : ' (un seul suffit)') : '')], ['Campagne', camp ? `<a href="#/campagne/${camp.id}">${esc(camp.nom)}</a>` : '—'], ['Coût', p.cout ? eur(p.cout) : '—'], ...(p.fb && p.fb.id ? [['Facebook', p.statut === 'pub' ? 'publié automatiquement' : `programmé pour le ${new Date(p.fb.pour).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}`]] : [])].map(([a, b]) => `<div class="kv"><span>${a}</span><b>${b}</b></div>`).join('')}
+        ${[['Date et heure', p.date ? fmtD(p.date) + (p.heure ? ' à ' + p.heure : '') : '—'], ['Où', pubCibles(p).map(c => esc(cibleLabel(c))).join('<br>') || '—'], ['Rédaction', pname(p.redacteur) || '—'], ['Approbation', esc(validateur) + (approvers(mq).length > 1 ? (mq.regle === 'tous' ? ' (tous)' : ' (un seul suffit)') : '')], ['Campagne', camp ? `<a href="#/campagne/${camp.id}">${esc(camp.nom)}</a>` : '—'], ['Coût', p.cout ? eur(p.cout) : '—'], ...(p.fb && p.fb.id && !p.env ? [['Facebook', p.statut === 'pub' ? 'publié automatiquement' : `programmé pour le ${new Date(p.fb.pour).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}`]] : [])].map(([a, b]) => `<div class="kv"><span>${a}</span><b>${b}</b></div>`).join('')}
         ${Object.entries(p.stats || {}).map(([k, v]) => `<div class="kv"><span>${cchip(k, 16)} ${CANAUX[k][0]}</span><b>${(+v.portee || 0).toLocaleString('fr-FR')} pers. · ${(+v.interactions || 0).toLocaleString('fr-FR')} inter.${(p.liens || {})[k] ? ` <a href="${esc(GUARD.safeHref(p.liens[k]))}" target="_blank" rel="noopener" aria-label="Voir le post">${ic('link', 13)}</a>` : ''}</b></div>`).join('')}${p.statut === 'pub' ? `<div class="kv"><span>Personnes touchées</span><b>${p.portee ? Number(p.portee).toLocaleString('fr-FR') : '—'}</b></div><div class="kv"><span>Interactions</span><b>${p.interactions ? Number(p.interactions).toLocaleString('fr-FR') : '—'}</b></div>` : ''}
       </section>
       ${appr || p.statut === 'valid' ? `<section class="card">${hd('Approbations', (p.approbations || []).length || null)}${appr || '<p class="muted" style="margin:0;font-size:13px">Aucune approbation pour le moment.</p>'}</section>` : ''}
@@ -988,6 +1008,10 @@ function yearData(y, until) {
 const evo = (a, b) => b ? Math.round((a - b) * 100 / b) : null;
 const evoTxt = (a, b, inv) => { const e = evo(a, b); if (e == null) return ''; const good = inv ? e <= 0 : e >= 0; return `<span style="color:${e === 0 || inv === 2 ? '#475467' : good ? '#067647' : '#B42318'}">${e > 0 ? '+' : ''}${e} %</span>`; };
 const nf = v => v == null ? '—' : Math.round(v).toLocaleString('fr-FR');
+// En janvier, les statistiques s'ouvrent sur l'année qui vient de se terminer : la nouvelle est encore presque vide
+const enJanvier = () => today().slice(5, 7) === '01';
+const statAn = () => S.filt.san || String(+today().slice(0, 4) - (enJanvier() && D().publications.some(p => p.statut === 'pub' && (p.date || '').slice(0, 4) === String(+today().slice(0, 4) - 1)) ? 1 : 0));
+const janvierNote = () => { const a = today().slice(0, 4); return enJanvier() && statAn() !== a ? `<div class="notice okn">${ic('chart', 18)}<span>L'année ${a} commence : vous voyez ${statAn()}, décembre compris.</span><button class="btn sm" data-a="fset" data-f="san" data-v="${a}">Voir ${a}</button></div>` : ''; };
 const statYears = () => [...new Set([today().slice(0, 4), ...D().publications.map(p => (p.date || '').slice(0, 4)).filter(Boolean), ...D().depenses.map(x => (x.date || '').slice(0, 4)).filter(Boolean)])].sort().reverse();
 const pct1 = v => v == null ? '—' : v.toFixed(1).replace('.', ',') + ' %';
 const BILAN_ROWS = [
@@ -1125,7 +1149,7 @@ function autoCard() {
     <p class="muted" style="margin:0;font-size:12.5px">Les envois automatiques partent chaque matin de la messagerie du président, même si personne n'ouvre l'application.</p></section>`;
 }
 function vStats() {
-  const y = S.filt.annee, y0 = String(+y - 1);
+  const y = statAn(), y0 = String(+y - 1);
   // Année en cours : comparaison à date avec l'année précédente
   const aDate = y === today().slice(0, 4), lim = aDate ? `${y0}-${today().slice(5)}` : null;
   const cur = yearData(y), old = yearData(y0, lim), oldFull = lim ? yearData(y0) : old;
@@ -1141,7 +1165,8 @@ function vStats() {
   const byMq = D().reglages.marques.map(m => ({ m, n: cur.ps.filter(p => p.marque === m.id).length })).filter(x => x.n);
   const k = (v, l, a, b, inv, acc) => kpi(v, l, cmpOk && b ? evoTxt(a, b, inv) + ` <span class="muted" style="font-weight:400">vs ${y0}${aDate ? ' à date' : ''}</span>` : '', '#1C1C68', '#475467', acc);
   return shell(`
-  <div class="pagehd"><div><h1>Statistiques ${y}</h1><p>${F.actif ? esc(statLabel()) + ' · ' : ''}bilan de l'année et comparaison avec ${y0}</p></div><div class="chips">${metaLinked() ? `<span class="autosync" title="Les statistiques Facebook et Instagram se mettent à jour seules, au plus toutes les 6 heures">${ic('refresh', 14)}${S.metaRun ? 'Mise à jour en cours…' : (D().reglages.meta || {}).derniere ? 'Mis à jour automatiquement le ' + new Date(D().reglages.meta.derniere).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : 'Mise à jour automatique'}</span>` : ''}<a class="btn p" href="#/bilan">${ic('file', 15)}Bilan détaillé</a><select class="fsel" data-f="annee" aria-label="Année">${opts(years.map(x => [x, x]), y)}</select></div></div>
+  <div class="pagehd"><div><h1>Statistiques ${y}</h1><p>${F.actif ? esc(statLabel()) + ' · ' : ''}bilan de l'année et comparaison avec ${y0}</p></div><div class="chips">${metaLinked() ? `<span class="autosync" title="Les statistiques Facebook et Instagram se mettent à jour seules, au plus toutes les 6 heures">${ic('refresh', 14)}${S.metaRun ? 'Mise à jour en cours…' : (D().reglages.meta || {}).derniere ? 'Mis à jour automatiquement le ' + new Date(D().reglages.meta.derniere).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : 'Mise à jour automatique'}</span>` : ''}<a class="btn p" href="#/bilan">${ic('file', 15)}Bilan détaillé</a><select class="fsel" data-f="san" aria-label="Année">${opts(years.map(x => [x, x]), y)}</select></div></div>
+  ${janvierNote()}
   ${filtres}
   <div class="kpis">${k(cur.n, 'publications parues', cur.n, old.n, 0, ['#2E5BBA', 'send'])}${k(nf(cur.portee), 'personnes touchées', cur.portee, old.portee, 0, ['#0E9384', 'users'])}${k(nf(cur.inter), 'interactions', cur.inter, old.inter, 0, ['#7A5AF8', 'chart'])}${F.actif ? k(pct1(cur.eng), 'taux d\'engagement', cur.eng, old.eng, 0, ['#E8590C', 'flag']) : k(cur.presse, 'retombées presse', cur.presse, old.presse, 0, ['#E8590C', 'news'])}</div>
   ${!cmpOk && old.n + cur.n ? `<div class="notice">${ic('alert', 18)}<span>${old.ok ? `${y} est incomplète dans l'application` : `${y0} est incomplète dans l'application (publications enregistrées à partir du ${fmtD(dataStart())})`} : les évolutions ne sont pas calculées. ${metaLinked() ? '<button class="btn sm" data-a="metaImport">Importer l\'historique sur 2 ou 3 ans</button>' : 'Importez l\'historique Facebook et Instagram pour comparer les années.'}</span></div>` : ''}
@@ -1296,7 +1321,7 @@ const leap = y => y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
 const shiftY = (d, k) => { const y = +d.slice(0, 4) + k; let s = y + d.slice(4); if (s.slice(5) === '02-29' && !leap(y)) s = y + '-02-28'; return s; };
 const short = d => d.slice(8, 10) + '/' + d.slice(5, 7);
 function bPeriod() {
-  const b = S.bp || (S.bp = { type: 'annee' }), y = S.filt.annee, t = today();
+  const b = S.bp || (S.bp = { type: 'annee' }), y = statAn(), t = today();
   const cap = d => d > t ? t : d;
   let from = `${y}-01-01`, to = cap(`${y}-12-31`), label = y, kind = b.type;
   if (/^T[1-4]$/.test(b.type)) { const q = +b.type[1]; from = `${y}-${pad(q * 3 - 2)}-01`; to = cap(isoDay(new Date(+y, q * 3, 0))); label = `${q === 1 ? '1er' : q + 'e'} trimestre ${y}`; }
@@ -1575,12 +1600,13 @@ function ficheCompte(f, B, E) {
 function periodPicker() {
   const b = S.bp || { type: 'annee' }, years = statYears(), cs = D().campagnes.slice().sort((a, c) => (c.debut || '').localeCompare(a.debut || ''));
   return `<div class="sfilt"><select class="fsel" data-bp="type" aria-label="Période">${opts([['annee', 'Année'], ['T1', '1er trimestre'], ['T2', '2e trimestre'], ['T3', '3e trimestre'], ['T4', '4e trimestre'], ['dps', 'Saison des DPS (avril à septembre)'], ...(cs.length ? [['camp', 'Durée d\'une campagne']] : []), ['perso', 'Période personnalisée']], b.type)}</select>
-  ${b.type === 'camp' ? `<select class="fsel" data-bp="camp" aria-label="Campagne">${opts(cs.map(c => [c.id, c.nom]), b.camp)}</select>` : b.type === 'perso' ? `<input type="date" class="fsel" data-bp="from" value="${esc(b.from || S.filt.annee + '-01-01')}" aria-label="Du"><input type="date" class="fsel" data-bp="to" value="${esc(b.to || today())}" aria-label="Au">` : `<select class="fsel" data-f="annee" aria-label="Année">${opts(years.map(x => [x, x]), S.filt.annee)}</select>`}</div>`;
+  ${b.type === 'camp' ? `<select class="fsel" data-bp="camp" aria-label="Campagne">${opts(cs.map(c => [c.id, c.nom]), b.camp)}</select>` : b.type === 'perso' ? `<input type="date" class="fsel" data-bp="from" value="${esc(b.from || statAn() + '-01-01')}" aria-label="Du"><input type="date" class="fsel" data-bp="to" value="${esc(b.to || today())}" aria-label="Au">` : `<select class="fsel" data-f="san" aria-label="Année">${opts(years.map(x => [x, x]), statAn())}</select>`}</div>`;
 }
 function vBilan() {
   const { B, S1, S2 } = bilanSections(true), P = B.P;
   return shell(`
   <div class="pagehd"><div><h1>Bilan de la communication</h1><p>${esc(P.label)} · bilan général, puis le détail de chaque Page et compte</p></div><div class="chips"><a class="btn" href="#/stats">${ic('back', 15)}Statistiques</a><button class="btn" data-a="bilanCA">${ic('print', 15)}Une page pour le CA</button><button class="btn" data-a="bilanWord">${ic('download', 15)}Word</button><button class="btn" data-a="bilanPpt">${ic('present', 15)}PowerPoint</button><button class="btn p" data-a="printBilan">${ic('print', 15)}Imprimer</button></div></div>
+  ${(S.bp || {}).type === 'annee' || !S.bp ? janvierNote() : ''}
   ${periodPicker()}
   <nav class="card bsom"><b>Sommaire</b><span><a data-a="bjump" data-t="bg1">1. Bilan général</a> : ${S1.map(s => `<a data-a="bjump" data-t="bs_${s.id}">${esc(s.t.replace(/ sur la même.*$/, ''))}</a>`).join(' · ')}${S2.length ? `<br><a data-a="bjump" data-t="bg2">2. Par Page et compte</a> : ${S2.map((s, i) => `<a data-a="bjump" data-t="bp${i}">${cchip(s.canal, 14)} ${esc(s.t.split(' · ').slice(1).join(' · '))}</a>`).join(' ')}` : ''}</span></nav>
   <h2 class="bpart" id="bg1">1. Bilan général</h2>
@@ -1994,7 +2020,7 @@ async function relayApply(r) {
     pairs.forEach(([id, po]) => { const p = d.publications.find(x => x.id === id); if (p) { applyStats(p, po.canal, po.st); if (p.statut === 'prog') p.statut = 'pub'; } });
     const m = d.reglages.meta = Object.assign({}, d.reglages.meta), av = m.etat || {}, leg = m.derniere || '', et = {};
     ids.forEach(id => { const e = (r.etat || {})[id]; et[id] = e && e.ok ? { ok: r.date } : { ok: av[id] ? av[id].ok || '' : leg, err: e ? (CAUSES[e.err] ? e.err : 'meta') : 'absent', essai: r.date }; });
-    Object.assign(m, { etat: et, relais: r.date, relaisFin: r.fin && !isNaN(new Date(r.fin)) ? r.fin : '' });
+    Object.assign(m, { etat: et, envois: r.droits && typeof r.droits === 'object' ? { fb: r.droits.fb === true, ig: r.droits.ig === true } : {}, relais: r.date, relaisFin: r.fin && !isNaN(new Date(r.fin)) ? r.fin : '' });
     if (Object.values(et).some(e => e.ok === r.date)) { m.derniere = r.date; m.par = 'le relais'; }
     mergeFollowers(d, snaps); mergePageStats(d, pst);
   }, `a intégré les données du relais (${pairs.length} publication${pairs.length > 1 ? 's' : ''})`, { lenient: true });
@@ -2008,7 +2034,7 @@ async function relayQuiet() {
   catch (e) { console.warn('[relais]', e && (e.code || e.message)); S.relErr = String((e && (e.code || e.message)) || 'inconnue').slice(0, 80); if (isAdmin() && S.route.name === 'parametres' && !editing()) render(); return false; }
   finally { S.relRun = false; }
 }
-const autoMaj = () => relayQuiet().then(() => metaQuiet());
+const autoMaj = () => relayQuiet().then(() => envTout()).then(() => metaQuiet());
 // En arrière-plan, avec la connexion Facebook déjà active (jamais de passage par Facebook en cours de travail)
 function metaQuiet() {
   if (S.metaRun || !Meta.on() || !metaLinked() || !isCom() || !Meta.tok()) return;
@@ -2023,12 +2049,13 @@ async function metaImport(years = 1) {
 // Crée une publication « Publiée » pour chaque post absent de l'application (postés directement sur Facebook ou Instagram)
 async function importPosts(fb, ig, auto, unSeul) {
   const pubs = D().publications, ign = new Set(((D().reglages.meta || {}).ignores) || []);
-  if (auto) { const m = D().reglages.meta || {}, ref = m.importe, since = ref ? new Date(ref).getTime() - 3 * 864e5 : Date.now() - 60 * 864e5; fb = fb.filter(x => new Date(x.date).getTime() >= since); ig = ig.filter(x => new Date(x.date).getTime() >= since); }
+  // Le relais donne tout l'historique : un message absent est repris, sauf s'il a été supprimé ici
+  if (auto && !relaisOn()) { const m = D().reglages.meta || {}, ref = m.importe, since = ref ? new Date(ref).getTime() - 3 * 864e5 : Date.now() - 60 * 864e5; fb = fb.filter(x => new Date(x.date).getTime() >= since); ig = ig.filter(x => new Date(x.date).getTime() >= since); }
   fb = fb.filter(x => !ign.has(x.id)); ig = ig.filter(x => !ign.has(x.id));
   const known = new Set();
   const hm = iso => { const t = new Date(iso); return `${pad(t.getHours())}:${pad(t.getMinutes())}`; };
   const clean = t => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 120);
-  const isKnown = po => pubs.some(p => (p.postIds || {})[po.canal] === po.id || (p.liens || {})[po.canal] === po.permalink || (p.importe && (p.canaux || []).includes(po.canal) && p.date === localDay(po.date) && p.heure === hm(po.date) && clean((p.textes || {})[po.canal]) === clean(po.text)));
+  const isKnown = po => pubs.some(p => (p.postIds || {})[po.canal] === po.id || (p.liens || {})[po.canal] === po.permalink || (p.importe && !(p.postIds || {})[po.canal] && (p.canaux || []).includes(po.canal) && p.date === localDay(po.date) && p.heure === hm(po.date) && clean((p.textes || {})[po.canal]) === clean(po.text)));
   fb.concat(ig).forEach(po => { if (isKnown(po)) known.add(po.id); });
   matchAll(pubs, fb, ig).forEach(([, po]) => known.add(po.id));
   const nf = fb.filter(x => !known.has(x.id)), ni = ig.filter(x => !known.has(x.id));
@@ -2261,7 +2288,7 @@ function metaCard() {
     <div class="kv"><span>Compte Facebook</span><b>${t ? '<span style="color:#067647">connecté sur cet appareil</span>' : 'non connecté'}</b></div>
     ${accList().map(a => `<div class="row"><span class="dot-e ${a.niv}" role="img" aria-label="${{ v: 'À jour', o: 'À surveiller', r: 'En panne' }[a.niv]}"></span>${cchip(a.canal, 22)}<span class="t"><b>${esc(a.nom)}</b><small>${esc(marque(a.marque).nom)} · ${a.ok ? 'mis à jour le ' + quand(a.ok) : 'jamais mis à jour'}</small>${a.cause ? `<small class="cause ${a.niv}">${esc(a.cause)}</small>` : ''}</span><span class="etat ${a.niv}">${{ v: 'À jour', o: 'À surveiller', r: 'Plus de 3 jours' }[a.niv]}</span></div>`).join('') || '<p class="muted" style="margin:0;font-size:13px">Aucune Page reliée.</p>'}
     ${[['Historique importé', m.importe ? 'le ' + new Date(m.importe).toLocaleDateString('fr-FR') : 'non'], ['Récupération automatique', relaisOn() ? '<span style="color:#067647">par le relais, quatre fois par jour</span>' : m.relais ? '<span style="color:#B42318">relais arrêté depuis le ' + quand(m.relais) + '</span>' : 'toutes les 6 h, tant que Facebook est connecté'], ['Dernière récupération', m.derniere ? new Date(m.derniere).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) + (m.par ? ' par ' + esc(m.par) : '') : '—']].map(([a, b]) => `<div class="kv"><span>${a}</span><b>${b}</b></div>`).join('')}
-    ${relaisOn() ? '<p class="muted" style="margin:0;font-size:13px">Les publications et les statistiques arrivent toutes seules. La connexion à Facebook ne sert plus qu\'à programmer une publication ou à importer des photos.</p>' : ''}
+    ${relaisOn() ? '<p class="muted" style="margin:0;font-size:13px">Les publications et les statistiques arrivent toutes seules. ' + (envDroits().fb ? `Les publications approuvées partent par le relais${envDroits().ig ? '' : ' sur Facebook ; Instagram reste à publier à la main'}. La connexion à Facebook ne sert plus qu\'à importer des photos.` : 'La connexion à Facebook ne sert plus qu\'à programmer une publication ou à importer des photos.') + '</p>' : ''}
     ${relaisNote(m)}
     <div class="chips">${t ? `${isAdmin() ? `<button class="btn sm" data-a="metaPage">${lp.length ? 'Choisir les Pages' : 'Relier les Pages'}</button>` : ''}${lp.length ? `<button class="btn sm p" data-a="metaSync">${ic('refresh', 14)}Mettre à jour maintenant</button>${isCom() ? `<button class="btn sm" data-a="metaImport">${ic('download', 14)}Importer l'historique</button>` : ''}` : ''}<button class="btn sm" data-a="metaDiag">Diagnostic</button><button class="btn sm" data-a="metaLogout">Déconnecter</button>` : `<button class="btn sm p" data-a="metaLogin">Connecter Facebook</button>`}${lp.length ? `<button class="btn sm" data-a="pubLien">${ic('link', 14)}Ajouter un post par lien</button>` : ''}</div>
     <p class="muted" style="margin:0;font-size:12.5px">Si une Page manque, reconnectez-vous et cochez-la dans la fenêtre Facebook (« Modifier l'accès »). TikTok reste à saisir à la main.</p></section>`;
@@ -2354,6 +2381,103 @@ function photosForm() {
   }) });
 }
 
+/* ---------- Publication par le relais : l'approbateur valide, le relais publie, sans connexion à Facebook ----------
+   L'application dépose une demande (texte, image, comptes, heure) dans « Relais / Envois ». Le relais vérifie lui-même,
+   auprès de SharePoint, que la personne qui l'a déposée est bien approbateur de la marque. */
+const envDroits = () => { const m = D().reglages.meta || {}; return relaisOn() && m.envois ? m.envois : {}; };
+const envCompte = k => { const l = linkedPages().find(x => 'fb_' + x.pageId === k || 'ig_' + x.igId === k) || {}; return k.startsWith('ig_') ? '@' + (l.igUser || 'Instagram') : l.pageName || 'Page Facebook'; };
+const envActif = p => !!p.env && !p.env.retrait && ['depot', 'attente', 'programme'].includes(p.env.etat);
+const ENV = { depot: ['En attente du relais', '#B54708'], attente: ['En attente du relais', '#B54708'], encours: ['Envoi en cours', '#B54708'], programme: ['Programmée', '#6941C6'], publie: ['Publiée', '#067647'], retire: ['Retirée', '#475467'], refus: ['Refusée par le relais', '#B42318'], erreur: ['Non partie', '#B42318'], verifier: ['À vérifier sur la Page', '#B42318'] };
+const emailDe = id => ((person(id) || {}).email || '').toLowerCase();
+const envApprob = mq => { const ap = approvers(mq); return (ap.length ? ap : D().personnes.filter(x => x.role === 'admin' || x.role === 'com').map(x => x.id)).map(emailDe).filter(Boolean); };
+const envPeut = mq => DEMO || envApprob(mq).includes(S.user.email);
+const envImage = p => (p.medias || []).map(id => D().medias.find(m => m.id === id)).find(m => m && m.type !== 'video' && m.type !== 'document');
+// Ce que le relais enverrait pour cette publication ; null si elle n'est pas concernée
+function envPlan(p, seulement) {
+  const dr = envDroits(); if (!dr.fb && !dr.ig) return null;
+  const notes = [], garde = k => !seulement || seulement.includes(k), img = envImage(p);
+  let fb = dr.fb && (p.canaux || []).includes('facebook') ? fbTargets(p).map(l => l.pageId).filter(id => garde('fb_' + id)) : [];
+  let ig = [];
+  if ((p.canaux || []).includes('instagram')) {
+    const cs = pubCibles(p).filter(c => c.startsWith('c:ig_')).map(c => c.slice(5)); ig = linkedPages().filter(l => l.igId && (cs.length ? cs.includes(l.igId) : l.marque === p.marque)).map(l => l.igId).filter(id => garde('ig_' + id));
+    if (ig.length && !dr.ig) { notes.push('Instagram reste à publier à la main.'); ig = []; } else if (ig.length && !img) { notes.push('Instagram demande une image : à publier à la main.'); ig = []; }
+  }
+  if (fb.length && !((p.textes || {}).facebook || '').trim()) { notes.push('Pas de texte Facebook : rien ne sera envoyé à Facebook.'); fb = []; }
+  if (!fb.length && !ig.length) return notes.length ? { rien: notes.join(' ') } : null;
+  if (!p.date) return { rien: 'Pas de date de diffusion : indiquez-la avant d\'approuver.', bloque: true };
+  const q = fbWhen(p), now = Date.now();
+  if (q.getTime() < now - 20 * 36e5) return { rien: 'La date de diffusion est passée : changez-la avant d\'approuver.', bloque: true };
+  return { fb, ig, quand: q.toISOString(), vite: q.getTime() < now + 45 * 60000, img, notes };
+}
+// L'image est refaite en JPEG (seul format accepté par Instagram), à une taille raisonnable
+async function envJpeg(m) {
+  let b; try { b = await store.blob(m); } catch (e) { b = null; } if (!b) throw { msg: `L'image « ${m.titre || m.name} » n'a pas pu être lue : rien n'a été envoyé.` };
+  const i = await createImageBitmap(b, { imageOrientation: 'from-image' }), k = Math.min(1, 2048 / Math.max(i.width, i.height)), c = document.createElement('canvas'); c.width = Math.round(i.width * k); c.height = Math.round(i.height * k);
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(i, 0, 0, c.width, c.height);
+  const o = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9)); if (!o || o.size > 8e6) throw { msg: 'L\'image est trop lourde pour être envoyée.' }; return o;
+}
+async function envDepose(p, plan, approb) {
+  const n = 'e' + uid() + Date.now().toString(36);
+  const d = { v: 1, n, id: p.id, titre: p.titre, marque: p.marque, quand: plan.quand, fb: plan.fb, ig: plan.ig, texteFb: plan.fb.length ? p.textes.facebook : '', texteIg: plan.ig.length ? (p.textes.instagram || p.textes.facebook || '') : '', image: plan.img ? n + '.jpg' : '', approb };
+  if (plan.img) await store.relayPut(`Envois/${n}.jpg`, await envJpeg(plan.img), 'image/jpeg');
+  await store.relayPut(`Envois/${n}.json`, JSON.stringify(d), 'application/json');
+  return { n, etat: 'depot', le: new Date().toISOString(), par: S.user.nom, quand: plan.quand, comptes: Object.fromEntries(plan.fb.map(x => ['fb_' + x, { etat: 'depot' }]).concat(plan.ig.map(x => ['ig_' + x, { etat: 'depot' }]))) };
+}
+const envRetire = p => store.relayPut(`Envois/${p.env.n}.retrait`, 'retrait', 'text/plain');
+const envQuand = (p, plan) => plan.vite ? 'dès le prochain passage du relais (20 à 40 minutes, entre 7 h et 21 h)' : `le ${fmtD(p.date)} à ${p.heure || '10:00'}`;
+const envOu = plan => plan.fb.map(x => envCompte('fb_' + x)).concat(plan.ig.map(x => envCompte('ig_' + x))).join(', ');
+function envApprouve(p, plan, appro) {
+  toast('Dépôt pour le relais…');
+  act(async () => {
+    const approb = [...new Set((p.approbations || []).concat([appro]).map(a => emailDe(a.par)).filter(Boolean))], env = await envDepose(p, plan, approb);
+    try { await mutate(d => { const x = d.publications.find(y => y.id === p.id); if (!x || x.statut !== 'valid') throw { msg: 'Cette publication a changé entre-temps : rouvrez-la.' }; (x.approbations = x.approbations || []).push(appro); x.statut = 'prog'; x.validePar = S.user.nom; x.valideLe = today(); delete x.fb; x.env = env; }, `a approuvé « ${p.titre} », confiée au relais`); }
+    catch (e) { try { await store.relayPut(`Envois/${env.n}.retrait`, 'retrait', 'text/plain'); } catch (e2) { /* le relais refusera un doublon */ } throw e; }
+    const q = pubById(p.id); setTimeout(() => notify(authors(q), 'Approuvée : ' + q.titre, q, `${esc(S.user.nom)} a approuvé votre publication. Elle sera publiée automatiquement.`), 1500);
+  }, `Approuvée : publication ${envQuand(p, plan)}`);
+}
+/* Suivi : le relais écrit l'état de chaque envoi, l'application le recopie dans la publication */
+async function envSync() {
+  if (!isCom() || editing() || !CFG.relaisAppId || !D().publications.some(p => p.env && !['publie', 'retire'].includes(p.env.etat))) return;
+  const f = await store.relaySuivi(S.suiTag).catch(() => null); if (!f || !f.data) return; S.suiTag = f.etag;
+  const L = f.data.envois || {}, vus = D().publications.filter(p => p.env && L[p.env.n] && (L[p.env.n].maj || L[p.env.n].le) !== p.env.maj); if (!vus.length) return;
+  const net = (t, n) => String(t == null ? '' : t).slice(0, n), ok = e => ENV[e] ? e : 'verifier';
+  await mutate(d => vus.forEach(({ id, env }) => {
+    const p = d.publications.find(x => x.id === id), s = L[env.n]; if (!p || !p.env || p.env.n !== env.n) return;
+    const e = p.env; e.etat = ok(s.etat); e.maj = s.maj || s.le; e.msg = net(s.msg, 240); Object.entries(s.comptes || {}).forEach(([k, c]) => { if (e.comptes[k]) e.comptes[k] = { etat: ok(c.etat), msg: net(c.msg, 240), id: net(c.id, 80) }; });
+    if (e.etat === 'refus') Object.values(e.comptes).forEach(c => { c.etat = 'refus'; });
+    const fb = Object.entries(e.comptes).filter(([k, c]) => k.startsWith('fb_') && c.id && ['programme', 'publie'].includes(c.etat)); if (fb.length && !e.retrait) p.fb = { id: fb[0][1].id, posts: fb.map(([k, c]) => ({ pageId: k.slice(3), id: c.id })), pour: e.quand, le: e.maj, par: 'le relais' };
+    if (e.etat === 'publie' && !e.retrait && p.statut === 'prog') p.statut = 'pub';
+  }), null, { lenient: true });
+  render();
+}
+// Liste des approbateurs, lue par le relais : il ne l'accepte que si l'administrateur principal l'a écrite
+async function envRegles() {
+  if (DEMO ? !S.envTest : !bootAdmin()) return; if (!relaisOn() || !linkedPages().length) return;
+  const eq = D().personnes.filter(x => x.role === 'admin' || x.role === 'com').map(x => emailDe(x.id)), mq = {};
+  D().reglages.marques.forEach(m => { mq[m.id] = { emails: envApprob(m).sort(), regle: m.regle === 'tous' ? 'tous' : 'un' }; });
+  const r = { v: 1, marques: mq, pages: linkedPages().map(l => l.pageId), instagram: linkedPages().map(l => l.igId).filter(Boolean), equipe: [...new Set(eq.concat(Object.values(mq).flatMap(x => x.emails)))].filter(Boolean).sort() };
+  const t = JSON.stringify(r); if (S.regles === t) return;
+  const a = await store.relayRegles(); if (!a || a.texte !== t || a.par !== S.user.email) await store.relayPut('regles.json', t, 'application/json'); S.regles = t;
+}
+const envTout = () => envRegles().catch(e => console.warn('[relais] règles', e && (e.code || e.message))).then(() => envSync()).catch(e => console.warn('[relais] suivi', e && (e.code || e.message)));
+function envLignes(p) {
+  if (!p.env) return ''; const e = p.env, pb = ['refus', 'erreur'].includes(e.etat) && !e.retrait;
+  return `<div class="envb${pb ? ' ko' : ''}"><b>${e.retrait ? (e.etat === 'retire' ? 'Retirée avant parution' : e.etat === 'erreur' ? 'Retrait non confirmé' : 'Retrait demandé au relais') : 'Publication par le relais'}</b>${Object.entries(e.comptes || {}).map(([k, c]) => { const t = ENV[c.etat] || ENV.verifier; return `<span class="envl">${cchip(k.startsWith('ig_') ? 'instagram' : 'facebook', 16)}<span>${esc(envCompte(k))}${c.msg ? `<small>${esc(c.msg)}</small>` : ''}</span><em style="color:${t[1]}">${t[0]}</em></span>`; }).join('')}${e.msg ? `<small class="envm">${esc(e.msg)}</small>` : ''}${(x => x && !e.retrait ? `<small><b>À publier à la main :</b> ${esc(x)}.</small>` : '')((p.canaux || []).filter(k => !Object.keys(e.comptes || {}).some(c => c.startsWith(k === 'facebook' ? 'fb_' : k === 'instagram' ? 'ig_' : '#'))).map(k => CANAUX[k][0]).join(', '))}${envActif(p) && e.etat !== 'programme' ? '<small>Le relais passe toutes les 20 minutes environ, entre 7 h et 21 h.</small>' : ''}${envActif(p) ? '<small>Pour changer le texte, l\'image ou l\'heure, repassez-la d\'abord en rédaction.</small>' : ''}${pb && envPeut(marque(p.marque)) && envDroits().fb !== undefined && Object.values(e.comptes).some(c => ['erreur', 'refus'].includes(c.etat)) ? `<button class="btn sm p" data-a="envRenvoi" data-id="${p.id}">Renvoyer</button>` : ''}</div>`;
+}
+function envBar() {
+  if (!isCom()) return ''; const l = D().publications.filter(p => p.env && !p.env.vu && ['refus', 'erreur'].includes(p.env.etat)); if (!l.length) return '';
+  return `<div class="gbar" role="status">${ic('alert', 16)}<span><b>${l.length > 1 ? l.length + ' publications ne sont pas parties' : 'Une publication n\'est pas partie'}</b> : ${l.slice(0, 3).map(p => esc(p.titre)).join(', ')}.</span><a class="btn sm" href="#/publication/${l[0].id}">Voir</a><button class="btn sm ghost" data-a="envVu">C'est vu</button></div>`;
+}
+Object.assign(metaActions, {
+  envVu: () => act(() => mutate(d => d.publications.forEach(p => { if (p.env && ['refus', 'erreur'].includes(p.env.etat)) p.env.vu = true; }), null, { lenient: true })),
+  envRenvoi: el => {
+    const p = pubById(PID(el)), ks = Object.entries(p.env.comptes).filter(([, c]) => ['erreur', 'refus'].includes(c.etat)).map(([k]) => k), plan = envPlan(p, ks);
+    if (!plan || plan.rien) { toast(plan ? plan.rien : 'Le relais ne peut pas publier pour le moment.', true); return; }
+    if (!confirm(`Renvoyer ${envQuand(p, plan)} sur : ${envOu(plan)} ?`)) return;
+    act(async () => { const env = await envDepose(p, plan, [...new Set((p.approbations || []).map(a => emailDe(a.par)).concat([S.user.email]).filter(Boolean))]); await mutate(d => { const x = d.publications.find(y => y.id === p.id); env.comptes = Object.assign({}, x.env.comptes, env.comptes); x.env = env; }, `a renvoyé « ${p.titre} » au relais`); }, 'Confiée à nouveau au relais');
+  }
+});
+
 
 /* ---------- Formulaires ---------- */
 // Modèle de la marque : texte d'accroche, informations pratiques, hashtags
@@ -2393,7 +2517,13 @@ function pubForm(preset = {}) {
     act(async () => { await mutate(d => { d.publications.push({ id, titre: v.titre, marque: v.marque, statut: v.statut, canaux: v.canaux, cibles: v.cibles, date: v.date, heure: v.heure, redacteur: v.redacteur, campagne: v.campagne, theme: v.theme || '', textes: Object.fromEntries(v.canaux.map(k => [k, texte])), medias: preset.media ? [preset.media] : [], checklist: {}, comments: [], creeLe: today(), creePar: S.user.nom }); }, `a créé la publication « ${v.titre} »`); go('#/publication/' + id); }, 'Publication créée');
   } });
 }
-const editPub = (id, fn, action, ok) => act(() => mutate(d => { const p = d.publications.find(x => x.id === id); if (p) fn(p, d); }, action), ok);
+// Confiée au relais, une publication ne se modifie plus : ce qui a été approuvé est ce qui paraît
+const ENV_FIGE = ['statut', 'date', 'heure', 'textes', 'medias', 'cibles', 'canaux', 'marque'];
+const editPub = (id, fn, action, ok) => {
+  const q = pubById(id); if (q && envActif(q)) { const t = clone(q); try { fn(t, clone(S.data)); } catch (e) { /* vérifié à l'enregistrement */ } if (ENV_FIGE.some(k => JSON.stringify(t[k]) !== JSON.stringify(q[k]))) { toast('Cette publication est confiée au relais. Touchez « Repasser en rédaction » pour la modifier.', true); render(); return Promise.resolve(); } }
+  return editPubSans(id, fn, action, ok);
+};
+const editPubSans = (id, fn, action, ok) => act(() => mutate(d => { const p = d.publications.find(x => x.id === id); if (p) fn(p, d); }, action), ok);
 
 function mediaForm(after) {
   openForm({ title: 'Déposer des médias', submit: 'Déposer', fields: [
@@ -2625,6 +2755,15 @@ const A = {
     const aFb = (p.canaux || []).includes('facebook');
     const suite = extra => extra ? 'Elle est programmée sur Facebook.' : 'Elle est à publier à la main.';
     const valid = extra => editPub(p.id, x => { (x.approbations = x.approbations || []).push(appro); x.statut = 'prog'; x.validePar = S.user.nom; x.valideLe = today(); if (extra) x.fb = extra; }, `a approuvé « ${p.titre} », ${extra ? 'programmée sur Facebook' : 'à publier à la main'}`, extra ? `Approuvée et programmée sur Facebook le ${fmtD(p.date)} à ${p.heure || '10:00'}` : `Approuvée : à publier à la main${aFb ? ', rien n\'est envoyé à Facebook' : ''}`).then(() => { const q = pubById(p.id); if (q && q.statut === 'prog') setTimeout(() => notify(authors(q), 'Approuvée : ' + q.titre, q, `${esc(S.user.nom)} a approuvé votre publication. ${suite(extra)}`), 1500); });
+    const plan = envPlan(p);
+    if (plan && plan.bloque) { toast(plan.rien, true); return; }
+    if (plan && !plan.rien) {
+      if (!envPeut(mq)) { toast('Seul un approbateur de la marque peut faire partir une publication.', true); return; }
+      choix({ title: 'Approuver la publication', html: `<p><b>${plan.vite ? 'Dès le prochain passage du relais' : esc(fmtLong(p.date)) + ' à ' + esc(p.heure || '10:00')}</b><br>${esc(envOu(plan))}<br>${plan.img ? 'Avec la photo' : 'Sans photo'}${plan.notes.length ? '<br>' + esc(plan.notes.join(' ')) : ''}</p>`, opts: [
+        { l: 'Approuver et publier', d: plan.vite ? 'Elle part dans les 20 à 40 minutes, entre 7 h et 21 h. Aucune connexion à Facebook.' : 'Elle part toute seule, à la date et à l\'heure ci-dessus. Aucune connexion à Facebook.', p: 1, f: () => envApprouve(p, plan, appro) },
+        { l: 'Approuver sans publier', d: 'Rien n\'est envoyé. La publication sera à publier à la main.', f: () => valid() }] });
+      return;
+    }
     if (!aFb) { valid(); return; }
     const sans = { l: 'Approuver sans Facebook', d: 'Rien n\'est envoyé. La publication sera à publier à la main.', f: () => valid() };
     if (chk !== 'ok') { choix({ title: 'Approuver la publication', html: `<p><b>Facebook ne pourra pas la publier automatiquement.</b><br>${esc(chk || 'La page Facebook choisie n\'est pas reliée à l\'application.')}${/^Date trop proche/.test(chk || '') ? '<br>Pour passer par Facebook, annulez et choisissez une heure plus tardive dans « Diffusion ».' : ''}</p>`, opts: [Object.assign(sans, { p: 0 })] }); return; }
@@ -2634,9 +2773,11 @@ const A = {
     choix({ title: 'Approuver la publication', html: recap, opts: [{ l: 'Programmer sur Facebook', d: 'Facebook la publiera seul, à la date et à l\'heure ci-dessus.', p: 1, f: () => { toast('Envoi à Facebook…'); return fbSchedule(p).then(valid, e => { if (e && e.code === 'metalogin') render(); toast((e && e.msg) || 'Programmation Facebook impossible.', true); }); } }, sans] }); },
   refusePub: el => { const p = pubById(PID(el)); openForm({ title: 'Renvoyer pour correction', submit: 'Renvoyer', fields: [{ n: 't', l: 'Ce qu\'il faut revoir', t: 'textarea', rows: 4, req: 1, full: 1 }], onSubmit: v => editPub(p.id, x => { x.statut = 'revoir'; x.approbations = []; (x.comments = x.comments || []).push({ par: S.user.nom, q: new Date().toISOString(), t: 'À revoir : ' + v.t }); }, `a renvoyé « ${p.titre} » pour correction`, 'Renvoyée à la rédaction').then(() => setTimeout(() => notify(authors(pubById(p.id)), 'À revoir : ' + p.titre, pubById(p.id), `${esc(S.user.nom)} demande des corrections avant d'approuver cette publication.`, '<b>À revoir :</b> ' + esc(v.t)), 1500)) }); },
   donePub: el => { const p = pubById(PID(el)); editPub(p.id, x => { x.statut = 'pub'; if (!x.date) x.date = today(); }, `a marqué « ${p.titre} » comme publiée`, 'Publiée : pensez à saisir les résultats dans quelques jours'); },
-  backPub: el => { const p = pubById(PID(el)); if (p.fb && p.fb.id && p.statut === 'prog' && !confirm('Cette publication est programmée sur Facebook. Elle va être retirée de Facebook si vous êtes connecté ; sinon supprimez-la dans Meta Business Suite. Continuer ?')) return; fbUnschedule(p).then(ok => editPub(p.id, x => { const was = x.statut; x.statut = 'redac'; x.approbations = []; if (was !== 'pub') delete x.fb; }, `a repassé « ${p.titre} » en rédaction`, p.fb && p.fb.id && !ok ? 'Repassée en rédaction : pensez à supprimer le post programmé dans Meta Business Suite' : 'Repassée en rédaction')); },
+  backPub: el => { const p = pubById(PID(el));
+    if (p.env && p.statut === 'prog' && envActif(p)) { if (confirm('Cette publication est confiée au relais. Elle sera retirée à son prochain passage, si elle n\'est pas déjà parue. Continuer ?')) act(async () => { await envRetire(p); await mutate(d => { const x = d.publications.find(y => y.id === p.id); x.statut = 'redac'; x.approbations = []; delete x.fb; x.env.retrait = true; }, `a repassé « ${p.titre} » en rédaction`); }, 'Repassée en rédaction : retrait demandé au relais'); return; }
+    if (p.fb && p.fb.id && p.statut === 'prog' && !confirm('Cette publication est programmée sur Facebook. Elle va être retirée de Facebook si vous êtes connecté ; sinon supprimez-la dans Meta Business Suite. Continuer ?')) return; fbUnschedule(p).then(ok => editPub(p.id, x => { const was = x.statut; x.statut = 'redac'; x.approbations = []; if (was !== 'pub') delete x.fb; }, `a repassé « ${p.titre} » en rédaction`, p.fb && p.fb.id && !ok ? 'Repassée en rédaction : pensez à supprimer le post programmé dans Meta Business Suite' : 'Repassée en rédaction')); },
   resPub: el => { const p = pubById(PID(el)); const auto = Object.entries(p.stats || {}).map(([k, v]) => `${CANAUX[k][0]} : ${(+v.portee || 0).toLocaleString('fr-FR')} personnes, ${(+v.interactions || 0).toLocaleString('fr-FR')} interactions (récupéré le ${fmtD(v.maj)})`).join('<br>'); openForm({ title: 'Résultats de la publication', fields: [...(auto ? [{ n: 'a', t: 'info', html: `<p style="margin:0;font-size:13px"><b>Récupéré automatiquement</b><br>${auto}</p>` }] : []), { n: 'portee', l: auto ? 'Personnes touchées sur les autres canaux (TikTok, site…)' : 'Personnes touchées (couverture)', t: 'number' }, { n: 'interactions', l: 'Interactions (réactions, commentaires, partages, clics)', t: 'number' }, { n: 'x', t: 'info', html: '<p class="muted" style="margin:0;font-size:13px">Pour les canaux non reliés : chiffres à relever dans TikTok, LinkedIn ou sur le site, quelques jours après la publication.</p>' }], values: p.manuel || {}, onSubmit: v => editPub(p.id, x => { x.manuel = { portee: v.portee, interactions: v.interactions }; recalcPub(x); }, `a saisi les résultats de « ${p.titre} »`, 'Résultats enregistrés') }); },
-  delPub: el => { const p = pubById(PID(el)); if (confirm('Supprimer la publication « ' + p.titre + ' » ?')) act(async () => { if (p.fb && p.fb.id && p.statut === 'prog' && !(await fbUnschedule(p))) toast('Pensez à supprimer aussi le post programmé dans Meta Business Suite.', true); await mutate(d => { d.publications = d.publications.filter(x => x.id !== p.id); const ids = Object.values(p.postIds || {}); if (ids.length) { d.reglages.meta = d.reglages.meta || {}; d.reglages.meta.ignores = ((d.reglages.meta.ignores || []).concat(ids)).slice(-500); } }, `a supprimé la publication « ${p.titre} »`); go('#/publications'); }, 'Publication supprimée'); },
+  delPub: el => { const p = pubById(PID(el)); if (confirm('Supprimer la publication « ' + p.titre + ' » ?')) act(async () => { if (envActif(p)) await envRetire(p); else if (p.fb && p.fb.id && p.statut === 'prog' && !(await fbUnschedule(p))) toast('Pensez à supprimer aussi le post programmé dans Meta Business Suite.', true); await mutate(d => { d.publications = d.publications.filter(x => x.id !== p.id); const ids = Object.values(p.postIds || {}); if (ids.length) { d.reglages.meta = d.reglages.meta || {}; d.reglages.meta.ignores = ((d.reglages.meta.ignores || []).concat(ids)).slice(-500); } }, `a supprimé la publication « ${p.titre} »`); go('#/publications'); }, 'Publication supprimée'); },
   pubCanaux: el => { const p = pubById(PID(el)); openForm({ title: 'Où publier', fields: [{ n: 'cibles', l: 'Pages, comptes et supports (Ctrl ou appui long pour en choisir plusieurs)', t: 'multi', o: cibleOpts(), full: 1, req: 1 }], values: { cibles: pubCibles(p) }, onSubmit: v => editPub(p.id, x => { x.cibles = v.cibles; x.canaux = canauxOf(v.cibles); x.textes = x.textes || {}; const src = Object.values(x.textes).find(t => t) || ''; x.canaux.forEach(k => { if (x.textes[k] == null) x.textes[k] = src; }); }, `a changé la diffusion de « ${p.titre} »`) }); },
   editPubMeta: el => { const p = pubById(PID(el)); openForm({ title: 'Diffusion', fields: [{ n: 'marque', l: 'Marque', t: 'select', o: D().reglages.marques.map(m => [m.id, m.nom]) }, { n: 'redacteur', l: 'Rédaction', t: 'select', html: personOpts(p.redacteur, 'Non attribuée') }, { n: 'date', l: 'Date', t: 'date' }, { n: 'heure', l: 'Heure', t: 'time' }, { n: 'campagne', l: 'Campagne', t: 'select', html: campOpts(p.campagne) }, { n: 'theme', l: 'Thème', t: 'select', o: [['', 'Automatique (selon le texte)'], ...D().reglages.themes.map(t => [t.id, t.nom])] }, { n: 'cout', l: 'Coût (€), ex. publicité sponsorisée', t: 'number' }, ...((p.canaux || []).includes('facebook') ? [{ n: 'lfb', l: 'Lien du post Facebook (une fois publié)', t: 'url', full: 1 }] : []), ...((p.canaux || []).includes('instagram') ? [{ n: 'lig', l: 'Lien du post Instagram (une fois publié)', t: 'url', full: 1 }] : [])], values: Object.assign({}, p, { lfb: (p.liens || {}).facebook || '', lig: (p.liens || {}).instagram || '' }), onSubmit: v => editPub(p.id, x => { const { lfb, lig, ...rest } = v; Object.assign(x, rest); x.liens = x.liens || {}; if (lfb !== undefined) x.liens.facebook = lfb; if (lig !== undefined) x.liens.instagram = lig; }, `a modifié la diffusion de « ${p.titre} »`, 'Enregistré') }); },
   copyFrom: el => { const p = pubById(PID(el)), tab = curTab(p); const src = (p.canaux || []).filter(k => k !== tab && ((p.textes || {})[k] || '').trim()); if (!src.length) { toast('Aucun autre canal n\'a encore de texte.', true); return; } openForm({ title: 'Reprendre le texte d\'un autre canal', submit: 'Reprendre', fields: [{ n: 'src', l: 'Canal', t: 'select', o: src.map(k => [k, CANAUX[k][0]]) }], onSubmit: v => editPub(p.id, x => { x.textes[tab] = x.textes[v.src]; }) }); },
