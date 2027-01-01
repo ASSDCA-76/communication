@@ -863,3 +863,10 @@ textarea.titlein{resize:none;field-sizing:content;line-height:1.25;font-family:M
 .dot-e{flex:none;width:11px;height:11px;border-radius:50%}.dot-e.v{background:#079455}.dot-e.o{background:#DC6803}.dot-e.r{background:#D92D20}
 .etat{flex:none;font-size:12px;font-weight:700}.etat.v{color:#067647}.etat.o{color:#B54708}.etat.r{color:#B42318}
 .cause{display:block;margin-top:2px}.cause.o{color:#B54708}.cause.r{color:#B42318}
+.notice.okn{background:#E3F4EA;color:#067647}
+.notice .i{flex:none;margin-top:1px}
+.dlg.chx{max-width:460px;gap:12px}
+.dlg.chx .info{background:#F1F4F4;border-radius:12px;padding:12px 14px}.dlg.chx .info p{margin:0}
+.dlg.chx .btn[data-ch]{flex-direction:column;align-items:flex-start;gap:3px;padding:13px 16px;white-space:normal;text-align:left;width:100%}
+.dlg.chx .btn[data-ch] b{font-size:15px}.dlg.chx .btn[data-ch] small{font-size:12.5px;font-weight:400;line-height:1.4;opacity:.85}
+.dlg.chx .btn.nb0{border-color:transparent;background:none;color:#475467}

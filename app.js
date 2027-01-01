@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 35.4;
+const APP_VERSION = 35.5;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -491,6 +491,11 @@ const mchip = (id, small) => { const m = marque(id); return `<span class="chip${
 const cchip = (k, s = 22) => { const c = CANAUX[k]; return c ? `<span class="cn" title="${c[0]}" style="width:${s}px;height:${s}px;background:${c[2]};font-size:${Math.round(s * 0.42)}px">${c[1]}</span>` : ''; };
 const pill = (x) => `<span class="pill" style="color:${x[1]};background:${x[2]}">${x[0]}</span>`;
 const pst = k => pill(PSTAT[k] || PSTAT.idee);
+// Approuvée mais rien d'envoyé à Facebook : elle ne paraîtra pas toute seule
+const surFb = p => !!(p.fb && p.fb.id);
+const aLaMain = p => p.statut === 'prog' && !surFb(p);
+const MAIN = ['À publier à la main', '#93370D', '#FEF3DC'];
+const pstp = p => aLaMain(p) ? pill(MAIN) : pst(p.statut);
 const empty = t => `<div class="empty">${t}</div>`;
 const opts = (list, sel) => list.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(sel) ? ' selected' : ''}>${esc(l)}</option>`).join('');
 const marqueOpts = sel => opts(D().reglages.marques.map(m => [m.id, m.nom]), sel);
@@ -589,6 +594,15 @@ function addMenu() {
 }
 
 /* ---------- Formulaire générique ---------- */
+/* Question à plusieurs réponses, chaque bouton dit ce qu'il fait */
+function choix({ title, html, opts }) {
+  const root = document.getElementById('modal-root');
+  root.innerHTML = `<div class="ovl" data-close="1"><div class="dlg chx" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h2>${esc(title)}</h2><div class="info">${html}</div>${opts.map((o, i) => `<button type="button" class="btn${o.p ? ' p' : ''}" data-ch="${i}"><b>${esc(o.l)}</b><small>${esc(o.d)}</small></button>`).join('')}<button type="button" class="btn nb0" data-cancel>Annuler, ne pas approuver</button></div></div>`;
+  const close = () => { root.innerHTML = ''; };
+  root.querySelector('.ovl').addEventListener('mousedown', e => { if (e.target.dataset.close) close(); });
+  root.querySelector('[data-cancel]').onclick = close;
+  root.querySelectorAll('[data-ch]').forEach(b => { b.onclick = () => { close(); opts[+b.dataset.ch].f(); }; });
+}
 function openForm({ title, fields, values = {}, submit = 'Enregistrer', onSubmit, onDelete, after }) {
   const root = document.getElementById('modal-root');
   const f = fields.map(x => {
@@ -685,11 +699,11 @@ function vHome() {
   const week = days7.map(dt => { const ps = d.publications.filter(p => p.date === dt); return `<div class="wd${dt === today() ? ' td' : ''}"><span class="wdh">${JOURS[parseD(dt).getDay()].slice(0, 3)}. ${parseD(dt).getDate()}</span>${ps.map(p => `<a class="wev" data-a="openPub" data-id="${p.id}" style="--c:${marque(p.marque).couleur}"><span class="cns">${(p.canaux || []).slice(0, 3).map(c => cchip(c, 16)).join('')}</span><span>${esc(p.titre)}</span></a>`).join('') || '<span class="muted" style="font-size:12px">—</span>'}</div>`; }).join('');
   return shell(`
   <div class="pagehd"><div><h1>Bonjour ${esc(prenom)}</h1><p>${esc(fmtLong(today()))}</p></div>${com ? `<button class="btn p" data-a="newPub">${ic('plus', 16)}Nouvelle publication</button>` : ''}</div>
-  <div class="kpis">${kpi(mois.length, 'publications parues ce mois', prog.length ? prog.length + ' programmée' + (prog.length > 1 ? 's' : '') + ' cette semaine' : '', '#1C1C68', '#475467', ['#2E5BBA', 'send'])}${kpi(portee ? portee.toLocaleString('fr-FR') : '—', 'personnes touchées ce mois', portee ? '' : 'résultats à récupérer', '#1C1C68', '#475467', ['#0E9384', 'users'])}${kpi(aval.length, com ? 'à valider par vous' : 'à approuver par vous', aval.length ? 'en attente de votre approbation' : 'rien en attente', '#1C1C68', aval.length ? '#B54708' : '#067647', ['#E8590C', 'check'])}${!com ? '' : kpi(bud.prev ? eur(bud.prev - bud.real - bud.eng) : '—', 'de budget ' + y + ' disponible', bud.prev ? `<span class="kbar"><i style="width:${Math.min(100, Math.round((bud.real + bud.eng) * 100 / bud.prev))}%"></i></span>${Math.round((bud.real + bud.eng) * 100 / bud.prev)} % consommé` : 'budget à saisir', '#1C1C68', bud.prev - bud.real - bud.eng < 0 ? '#B42318' : '#475467', ['#7A5AF8', 'euro'])}</div>
+  <div class="kpis">${kpi(mois.length, 'publications parues ce mois', prog.length ? prog.length + ' à paraître cette semaine' : '', '#1C1C68', '#475467', ['#2E5BBA', 'send'])}${kpi(portee ? portee.toLocaleString('fr-FR') : '—', 'personnes touchées ce mois', portee ? '' : 'résultats à récupérer', '#1C1C68', '#475467', ['#0E9384', 'users'])}${kpi(aval.length, com ? 'à valider par vous' : 'à approuver par vous', aval.length ? 'en attente de votre approbation' : 'rien en attente', '#1C1C68', aval.length ? '#B54708' : '#067647', ['#E8590C', 'check'])}${!com ? '' : kpi(bud.prev ? eur(bud.prev - bud.real - bud.eng) : '—', 'de budget ' + y + ' disponible', bud.prev ? `<span class="kbar"><i style="width:${Math.min(100, Math.round((bud.real + bud.eng) * 100 / bud.prev))}%"></i></span>${Math.round((bud.real + bud.eng) * 100 / bud.prev)} % consommé` : 'budget à saisir', '#1C1C68', bud.prev - bud.real - bud.eng < 0 ? '#B42318' : '#475467', ['#7A5AF8', 'euro'])}</div>
   <div class="hgrid3">
     <section class="card">${hd(com ? 'À valider' : 'À approuver', aval.length, '#B54708')}${aval.slice(0, 3).map(p => pubCard(p, `<button class="btn p sm" data-a="validPub" data-id="${p.id}">Approuver</button><button class="btn sm" data-a="openPub" data-id="${p.id}">Ouvrir</button>`)).join('') || '<p class="muted hempty">Rien à approuver.</p>'}${aval.length > 3 ? '<a href="#/publications" class="more">Tout voir</a>' : ''}</section>
-    <section class="card">${hd('En préparation', encours.length, null, '<a href="#/publications" class="more">Publications</a>')}${encours.slice(0, 5).map(p => `<a class="row rowlink" data-a="openPub" data-id="${p.id}"><span class="t"><b>${esc(p.titre)}</b><small>${esc(marque(p.marque).nom)}${p.date ? ' · pour le ' + fmtDs(p.date) : ''}</small></span>${pst(p.statut)}</a>`).join('') || '<p class="muted hempty">Rien en préparation.</p>'}</section>
-    <section class="card">${hd('Aujourd\'hui')}${auj.map(p => `<a class="row rowlink" data-a="openPub" data-id="${p.id}"><b class="hr">${esc(p.heure || '—')}</b>${(p.canaux || []).slice(0, 2).map(c => cchip(c)).join('')}<span class="t"><b>${esc(p.titre)}</b></span>${pst(p.statut)}</a>`).join('') || '<p class="muted hempty">Rien de prévu aujourd\'hui.</p>'}${lateP.length ? `<p class="late" style="margin:8px 0 0;font-size:13px">${lateP.length} publication${lateP.length > 1 ? 's' : ''} en retard sur sa date.</p>` : ''}</section>
+    <section class="card">${hd('En préparation', encours.length, null, '<a href="#/publications" class="more">Publications</a>')}${encours.slice(0, 5).map(p => `<a class="row rowlink" data-a="openPub" data-id="${p.id}"><span class="t"><b>${esc(p.titre)}</b><small>${esc(marque(p.marque).nom)}${p.date ? ' · pour le ' + fmtDs(p.date) : ''}</small></span>${pstp(p)}</a>`).join('') || '<p class="muted hempty">Rien en préparation.</p>'}</section>
+    <section class="card">${hd('Aujourd\'hui')}${auj.map(p => `<a class="row rowlink" data-a="openPub" data-id="${p.id}"><b class="hr">${esc(p.heure || '—')}</b>${(p.canaux || []).slice(0, 2).map(c => cchip(c)).join('')}<span class="t"><b>${esc(p.titre)}</b></span>${pstp(p)}</a>`).join('') || '<p class="muted hempty">Rien de prévu aujourd\'hui.</p>'}${lateP.length ? `<p class="late" style="margin:8px 0 0;font-size:13px">${lateP.length} publication${lateP.length > 1 ? 's' : ''} en retard sur sa date.</p>` : ''}</section>
   </div>
   <section class="card">${hd('Les 7 prochains jours', null, null, '<a href="#/calendrier" class="more">Calendrier complet</a>')}<div class="week">${week}</div></section>`, '<b>Accueil</b>');
 }
@@ -714,7 +728,7 @@ function vCalendrier() {
   const grid = cells.map(dt => { const ev = by[dt] || [], out = dt.slice(0, 7) !== c.m;
     return `<div class="cday${out ? ' out' : ''}${dt === c.sel ? ' sel' : ''}" data-a="calSel" data-v="${dt}" data-dropday="${dt}"><span class="dn${dt === today() ? ' td' : ''}">${+dt.slice(8)}</span>${(fBy[dt] || []).map(x => `<span class="fort" style="--c:${x.c}">◆ ${esc(x.t)}</span>`).join('')}${ev.slice(0, 3).map(chip).join('')}${ev.length > 3 ? `<span class="more">+${ev.length - 3}</span>` : ''}</div>`; }).join('');
   const sel = pubs.filter(p => p.date === c.sel);
-  const row = p => `<a class="row rowlink" data-a="openPub" data-id="${p.id}"><i class="pdot" style="background:${marque(p.marque).couleur}"></i><span class="t"><b>${esc(p.titre)}</b><small>${p.heure ? esc(p.heure) + ' · ' : ''}${(p.canaux || []).map(k => CANAUX[k][0]).join(', ')}</small></span>${pst(p.statut)}</a>`;
+  const row = p => `<a class="row rowlink" data-a="openPub" data-id="${p.id}"><i class="pdot" style="background:${marque(p.marque).couleur}"></i><span class="t"><b>${esc(p.titre)}</b><small>${p.heure ? esc(p.heure) + ' · ' : ''}${(p.canaux || []).map(k => CANAUX[k][0]).join(', ')}</small></span>${pstp(p)}</a>`;
   const list = pubs.filter(p => p.date >= today()).sort((a, b) => (a.date + (a.heure || '')).localeCompare(b.date + (b.heure || ''))).slice(0, 60);
   const byL = []; list.forEach(p => { const g = byL[byL.length - 1]; if (g && g[0] === p.date) g[1].push(p); else byL.push([p.date, [p]]); });
   return shell(`
@@ -743,12 +757,12 @@ function vPublications() {
   const f = S.filt;
   const ps = D().publications.filter(p => !f.marque || p.marque === f.marque);
   const cols = [['idee', ['idee']], ['redac', ['redac', 'revoir']], ['valid', ['valid']], ['prog', ['prog']], ['pub', ['pub']]];
-  const card = p => `<div class="kc" draggable="${isCom()}" data-drag="${p.id}" data-a="openPub" data-id="${p.id}">${p.statut === 'revoir' ? pst('revoir') : ''}${p.statut === 'valid' ? `<span class="vby">${(p.approbations || []).length ? (p.approbations.length + ' approbation' + (p.approbations.length > 1 ? 's' : '') + ' · ') : ''}En attente : ${esc(pendingApprovers(p).map(id => pname(id).split(' ')[0]).join(', ') || approverNames(marque(p.marque)))}</span>` : ''}<b>${esc(p.titre)}</b><span class="cns">${(p.canaux || []).map(c => cchip(c, 18)).join('')}</span><div class="ln">${mchip(p.marque, 1)}<span style="display:flex;align-items:center;gap:6px">${p.redacteur ? av(p.redacteur, 20) : ''}<span class="${late(p) ? 'late' : ''}">${p.date ? fmtDs(p.date) + (p.heure ? ' ' + p.heure : '') : '—'}</span></span></div></div>`;
+  const card = p => `<div class="kc" draggable="${isCom()}" data-drag="${p.id}" data-a="openPub" data-id="${p.id}">${p.statut === 'revoir' || aLaMain(p) ? pstp(p) : ''}${p.statut === 'valid' ? `<span class="vby">${(p.approbations || []).length ? (p.approbations.length + ' approbation' + (p.approbations.length > 1 ? 's' : '') + ' · ') : ''}En attente : ${esc(pendingApprovers(p).map(id => pname(id).split(' ')[0]).join(', ') || approverNames(marque(p.marque)))}</span>` : ''}<b>${esc(p.titre)}</b><span class="cns">${(p.canaux || []).map(c => cchip(c, 18)).join('')}</span><div class="ln">${mchip(p.marque, 1)}<span style="display:flex;align-items:center;gap:6px">${p.redacteur ? av(p.redacteur, 20) : ''}<span class="${late(p) ? 'late' : ''}">${p.date ? fmtDs(p.date) + (p.heure ? ' ' + p.heure : '') : '—'}</span></span></div></div>`;
   const pubRecent = ps.filter(p => p.statut === 'pub').sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   const kan = cols.map(([k, sts]) => { const items = ps.filter(p => sts.includes(p.statut)).sort((a, b) => (a.date || '9').localeCompare(b.date || '9')); const n = items.length;
     return `<section class="kcol" data-drop="${k}"><h3>${pst(k)}<span class="muted" style="font-weight:400">${n}</span></h3>${k === 'pub' ? pubByYear(pubRecent, card) : items.map(card).join('')}${k === 'idee' && isCom() ? '<button class="btn ghost sm" data-a="newPub" data-st="idee">+ Idée</button>' : ''}</section>`; }).join('');
   const seg = S.sel.pseg || 'valid';
-  const mrow = p => `<a class="row rowlink" data-a="openPub" data-id="${p.id}">${dateBox(p.date)}<span class="t"><b>${esc(p.titre)}</b><small>${esc(marque(p.marque).nom)} · ${(p.canaux || []).map(k => CANAUX[k][0]).join(', ')}</small></span></a>`;
+  const mrow = p => `<a class="row rowlink" data-a="openPub" data-id="${p.id}">${dateBox(p.date)}<span class="t"><b>${esc(p.titre)}</b><small>${esc(marque(p.marque).nom)} · ${(p.canaux || []).map(k => CANAUX[k][0]).join(', ')}</small></span>${aLaMain(p) ? pstp(p) : ''}</a>`;
   const mlist = ps.filter(p => seg === 'redac' ? ['idee', 'redac', 'revoir'].includes(p.statut) : p.statut === seg).sort((a, b) => (a.date || '9').localeCompare(b.date || '9'));
   return shell(`
   <div class="pagehd"><div><h1>Publications</h1><p>Du brouillon à la mise en ligne, avec validation</p></div><div class="chips">${isCom() && metaLinked() ? `<button class="btn" data-a="pubLien">${ic('link', 15)}Ajouter par lien</button>` : ''}<button class="btn p" data-a="newPub">${ic('plus', 16)}Nouvelle publication</button></div></div>
@@ -780,12 +794,17 @@ function vPublication() {
     if (p.statut === 'pub') actions = `<button class="btn" data-a="resPub" data-id="${p.id}">${ic('chart', 15)}Saisir les résultats</button><button class="btn" data-a="backPub" data-id="${p.id}">Rouvrir</button>`;
   }
   if (p.statut === 'valid') actions = (canValidate(p) ? `<button class="btn p" data-a="validPub" data-id="${p.id}">${ic('check', 15)}Approuver</button><button class="btn" data-a="refusePub" data-id="${p.id}">Renvoyer avec un commentaire</button>` : '') + (pend.length || !approvers(mq).length ? `<span class="pill" style="color:#B54708;background:#FEF0E1">En attente de ${esc(pend.length ? pend.map(pname).join(mq.regle === 'tous' ? ', ' : ' ou ') : validateur)}</span>` : '');
+  const autres = (p.canaux || []).filter(k => k !== 'facebook' || !surFb(p)).map(k => CANAUX[k][0]).join(', ');
+  const diff = p.statut !== 'prog' ? '' : `<div class="notice${surFb(p) ? ' okn' : ''}">${ic(surFb(p) ? 'check' : 'alert', 18)}<span>${surFb(p)
+    ? `<b>Programmée sur Facebook</b> le ${fmtD(p.date)} à ${esc(p.heure || '10:00')}${(p.fb.posts || []).length > 1 ? ', sur ' + p.fb.posts.length + ' pages' : ''}.${autres ? ` <b>À publier à la main :</b> ${esc(autres)}.` : ''}`
+    : `<b>À publier à la main</b>${autres ? ' sur ' + esc(autres) : ''} : rien ne part automatiquement. Une fois en ligne, cliquez sur « Marquer comme publiée ».${(p.canaux || []).includes('facebook') ? ' Pour que Facebook la publie seul, repassez-la en rédaction, puis approuvez-la de nouveau.' : ''}`}</span></div>`;
   const appr = (p.approbations || []).map(a => `<div class="kv"><span>${ic('check', 13)} ${esc(a.nom)}</span><b>${fmtD(a.le)}</b></div>`).join('');
   const preview = tab ? `<div class="fbp"><div class="fbh"><span class="fba" style="background:${mq.couleur}">${esc(initials(compteName(p, tab).replace(/^@/, '') || mq.nom))}</span><span><b>${esc(compteName(p, tab) || mq.nom)}</b><small>${p.date ? fmtLong(p.date) + (p.heure ? ' à ' + p.heure : '') : 'date à définir'} · ${CANAUX[tab][0]}</small></span></div><p>${esc(txt || 'Le texte apparaîtra ici.').replace(/\n/g, '<br>')}</p>${medias[0] ? mfull(medias[0]) : ''}</div>` : '';
   return shell(`
   <div class="pgrid3">
     <section class="card">
-      <div class="chips">${mchip(p.marque)}${pst(p.statut)}${p.importe ? '<span class="pill" style="color:#475467;background:#F2F4F7">Importée de Meta</span>' : ''}${late(p) ? '<span class="late" style="font-size:12.5px">Date dépassée</span>' : ''}</div>
+      <div class="chips">${mchip(p.marque)}${pstp(p)}${p.importe ? '<span class="pill" style="color:#475467;background:#F2F4F7">Importée de Meta</span>' : ''}${late(p) ? '<span class="late" style="font-size:12.5px">Date dépassée</span>' : ''}</div>
+      ${diff}
       <textarea class="titlein" rows="2" data-pf="titre" aria-label="Titre" ${ro ? 'disabled' : ''}>${esc(p.titre)}</textarea>
       <div class="chips">${actions}</div>
       <div class="ctabs">${(p.canaux || []).map(k => `<button class="ctab${k === tab ? ' on' : ''}" data-a="ptab" data-v="${k}">${cchip(k, 18)}${CANAUX[k][0]}${pubCibles(p).filter(c => cibleCanal(c) === k && c.startsWith('c:')).length > 1 ? ` <small class="muted">×${pubCibles(p).filter(c => cibleCanal(c) === k).length}</small>` : ''}</button>`).join('')}${ro ? '' : `<button class="ctab add" data-a="pubCanaux" data-id="${p.id}">Où publier…</button>`}</div>
@@ -876,7 +895,7 @@ function vCampagne() {
   return shell(`
   <section class="card"><div class="hd" style="align-items:flex-start"><div style="display:flex;flex-direction:column;gap:6px;flex:1;min-width:0"><div class="chips">${mchip(c.marque)}</div><h1 style="font-size:24px;text-transform:uppercase">${esc(c.nom)}</h1><p class="muted" style="margin:0;font-size:13.5px">${c.debut ? fmtD(c.debut) : ''}${c.fin ? ' → ' + fmtD(c.fin) : ''}${c.public ? ' · public : ' + esc(c.public) : ''}${c.message ? ' · « ' + esc(c.message) + ' »' : ''}</p>${c.projet ? `<p style="margin:0;font-size:13.5px">${ic('flag', 14)} Projet lié : <a href="${esc((CFG.suiviUrl || '') + '#/projet/' + encodeURIComponent(c.projet.id))}" target="_blank" rel="noopener"><b>${esc(c.projet.nom)}</b></a></p>` : ''}</div>${c.fin && c.fin >= today() ? `<div class="count"><b>J-${days(today(), c.fin)}</b><span>fin le ${fmtD(c.fin)}</span></div>` : ''}</div>${fr}<div class="chips"><button class="btn sm" data-a="editCampagne" data-id="${c.id}">${ic('edit', 14)}Modifier</button><button class="btn sm" data-a="newPub" data-camp="${c.id}">${ic('plus', 14)}Publication</button></div></section>
   <div class="cgrid">
-    <section class="card">${hd('Publications', ps.length)}${ps.map(p => `<a class="row rowlink" data-a="openPub" data-id="${p.id}">${dateBox(p.date)}<span class="cns">${(p.canaux || []).map(k => cchip(k, 20)).join('')}</span><span class="t"><b>${esc(p.titre)}</b></span>${pst(p.statut)}</a>`).join('') || '<p class="muted hempty">Aucune publication rattachée.</p>'}</section>
+    <section class="card">${hd('Publications', ps.length)}${ps.map(p => `<a class="row rowlink" data-a="openPub" data-id="${p.id}">${dateBox(p.date)}<span class="cns">${(p.canaux || []).map(k => cchip(k, 20)).join('')}</span><span class="t"><b>${esc(p.titre)}</b></span>${pstp(p)}</a>`).join('') || '<p class="muted hempty">Aucune publication rattachée.</p>'}</section>
     <section class="card">${hd('Objectifs', null, null, `<button class="btn sm" data-a="objCampagne" data-id="${c.id}">${ic('edit', 14)}</button>`)}${(c.objectifs || []).map(o => { const pc = o.cible ? Math.round((+o.actuel || 0) * 100 / o.cible) : 0; return `<div class="obj"><div class="hd2"><span>${esc(o.libelle)}</span><b>${+o.actuel || 0} / ${+o.cible || 0}</b></div>${bar(pc, pc >= 100 ? '#067647' : '#1C1C68')}</div>`; }).join('') || '<p class="muted hempty">Aucun objectif chiffré.</p>'}</section>
     <section class="card">${hd('Budget')}${[['Prévisionnel', eur(b.prev)], ['Engagé', eur(b.eng)], ['Réalisé', eur(b.real)], ['Reste', `<span style="color:${b.reste < 0 ? '#B42318' : '#067647'}">${eur(b.reste)}</span>`]].map(([a, v]) => `<div class="kv"><span>${a}</span><b>${v}</b></div>`).join('')}${b.prev ? `<div class="bar"><i style="width:${Math.min(100, b.real * 100 / b.prev)}%"></i></div>` : ''}<button class="btn sm" data-a="newDepense" data-camp="${c.id}">${ic('plus', 14)}Dépense</button></section>
     <section class="card">${hd('Kit de campagne', kit.length || null, null, `<button class="btn sm" data-a="kitCampagne" data-id="${c.id}">${ic('plus', 14)}</button>`)}${kit.map(m => `<a class="row rowlink" data-a="goMedia" data-id="${m.id}">${ic(m.type === 'document' ? 'file' : 'image', 16)}<span class="t">${esc(m.titre || m.name)}</span>${m.webUrl && !DEMO ? '' : ''}</a>`).join('') || '<p class="muted hempty">Affiches, visuels, argumentaires : ajoutez-les depuis la médiathèque.</p>'}</section>
@@ -2603,12 +2622,16 @@ const A = {
     const after = { ...p, approbations: (p.approbations || []).concat([appro]) };
     if (!approvalDone(after)) { const rest = pendingApprovers(after); editPub(p.id, x => { (x.approbations = x.approbations || []).push(appro); }, `a approuvé « ${p.titre} »`, `Approbation enregistrée. En attente de ${rest.map(pname).join(', ')}`); return; }
     const chk = fbCheck(p);
-    const valid = extra => editPub(p.id, x => { (x.approbations = x.approbations || []).push(appro); x.statut = 'prog'; x.validePar = S.user.nom; x.valideLe = today(); if (extra) x.fb = extra; }, `a approuvé « ${p.titre} »${extra ? ', programmée sur Facebook' : ''}`, extra ? `Approuvée et programmée sur Facebook le ${fmtD(p.date)} à ${p.heure || '10:00'}` : 'Approuvée : publication programmée').then(() => { const q = pubById(p.id); if (q && q.statut === 'prog') setTimeout(() => notify(authors(q), 'Approuvée : ' + q.titre, q, `${esc(S.user.nom)} a approuvé votre publication. Elle est programmée${extra ? ' sur Facebook' : ''}.`), 1500); });
-    if (chk !== 'ok') { valid().then(() => { if (chk) setTimeout(() => toast(chk, true), 2700); }); return; }
-    if (!Meta.tok()) { if (confirm('Pour programmer aussi la publication sur Facebook, connectez-vous à Facebook. Se connecter maintenant ?\n(Annuler : approbation sans Facebook)')) { Meta.login(); return; } valid(); return; }
-    if (!confirm(`Programmer aussi sur Facebook le ${fmtD(p.date)} à ${p.heure || '10:00'} ?${(p.medias || []).length ? '' : ' (sans image)'}\n(Annuler : approbation sans Facebook)`)) { valid(); return; }
-    toast('Envoi à Facebook…');
-    fbSchedule(p).then(valid, e => { if (e && e.code === 'metalogin') render(); toast((e && e.msg) || 'Programmation Facebook impossible.', true); }); },
+    const aFb = (p.canaux || []).includes('facebook');
+    const suite = extra => extra ? 'Elle est programmée sur Facebook.' : 'Elle est à publier à la main.';
+    const valid = extra => editPub(p.id, x => { (x.approbations = x.approbations || []).push(appro); x.statut = 'prog'; x.validePar = S.user.nom; x.valideLe = today(); if (extra) x.fb = extra; }, `a approuvé « ${p.titre} », ${extra ? 'programmée sur Facebook' : 'à publier à la main'}`, extra ? `Approuvée et programmée sur Facebook le ${fmtD(p.date)} à ${p.heure || '10:00'}` : `Approuvée : à publier à la main${aFb ? ', rien n\'est envoyé à Facebook' : ''}`).then(() => { const q = pubById(p.id); if (q && q.statut === 'prog') setTimeout(() => notify(authors(q), 'Approuvée : ' + q.titre, q, `${esc(S.user.nom)} a approuvé votre publication. ${suite(extra)}`), 1500); });
+    if (!aFb) { valid(); return; }
+    const sans = { l: 'Approuver sans Facebook', d: 'Rien n\'est envoyé. La publication sera à publier à la main.', f: () => valid() };
+    if (chk !== 'ok') { choix({ title: 'Approuver la publication', html: `<p><b>Facebook ne pourra pas la publier automatiquement.</b><br>${esc(chk || 'La page Facebook choisie n\'est pas reliée à l\'application.')}${/^Date trop proche/.test(chk || '') ? '<br>Pour passer par Facebook, annulez et choisissez une heure plus tardive dans « Diffusion ».' : ''}</p>`, opts: [Object.assign(sans, { p: 0 })] }); return; }
+    const pages = fbTargets(p).map(l => l.pageName || l.pageId);
+    const recap = `<p><b>${esc(fmtLong(p.date))} à ${esc(p.heure || '10:00')}</b><br>${esc(pages.join(', '))}<br>${fbImage(p) ? 'Avec la photo' : 'Sans photo'}</p>`;
+    if (!Meta.tok()) { choix({ title: 'Approuver la publication', html: recap, opts: [{ l: 'Se connecter à Facebook', d: 'Nécessaire pour la programmer. À votre retour, cliquez de nouveau sur « Approuver ».', p: 1, f: () => Meta.login() }, sans] }); return; }
+    choix({ title: 'Approuver la publication', html: recap, opts: [{ l: 'Programmer sur Facebook', d: 'Facebook la publiera seul, à la date et à l\'heure ci-dessus.', p: 1, f: () => { toast('Envoi à Facebook…'); return fbSchedule(p).then(valid, e => { if (e && e.code === 'metalogin') render(); toast((e && e.msg) || 'Programmation Facebook impossible.', true); }); } }, sans] }); },
   refusePub: el => { const p = pubById(PID(el)); openForm({ title: 'Renvoyer pour correction', submit: 'Renvoyer', fields: [{ n: 't', l: 'Ce qu\'il faut revoir', t: 'textarea', rows: 4, req: 1, full: 1 }], onSubmit: v => editPub(p.id, x => { x.statut = 'revoir'; x.approbations = []; (x.comments = x.comments || []).push({ par: S.user.nom, q: new Date().toISOString(), t: 'À revoir : ' + v.t }); }, `a renvoyé « ${p.titre} » pour correction`, 'Renvoyée à la rédaction').then(() => setTimeout(() => notify(authors(pubById(p.id)), 'À revoir : ' + p.titre, pubById(p.id), `${esc(S.user.nom)} demande des corrections avant d'approuver cette publication.`, '<b>À revoir :</b> ' + esc(v.t)), 1500)) }); },
   donePub: el => { const p = pubById(PID(el)); editPub(p.id, x => { x.statut = 'pub'; if (!x.date) x.date = today(); }, `a marqué « ${p.titre} » comme publiée`, 'Publiée : pensez à saisir les résultats dans quelques jours'); },
   backPub: el => { const p = pubById(PID(el)); if (p.fb && p.fb.id && p.statut === 'prog' && !confirm('Cette publication est programmée sur Facebook. Elle va être retirée de Facebook si vous êtes connecté ; sinon supprimez-la dans Meta Business Suite. Continuer ?')) return; fbUnschedule(p).then(ok => editPub(p.id, x => { const was = x.statut; x.statut = 'redac'; x.approbations = []; if (was !== 'pub') delete x.fb; }, `a repassé « ${p.titre} » en rédaction`, p.fb && p.fb.id && !ok ? 'Repassée en rédaction : pensez à supprimer le post programmé dans Meta Business Suite' : 'Repassée en rédaction')); },
@@ -2742,7 +2765,7 @@ function search(q) {
   if (q.length < 2) { box.hidden = true; return; }
   const m = s => String(s || '').toLowerCase().includes(q);
   const d = D(), com = isCom(), r = [];
-  d.publications.filter(p => m(p.titre) || Object.values(p.textes || {}).some(m)).slice(0, 6).forEach(p => r.push([`#/publication/${p.id}`, 'send', p.titre, 'Publication · ' + PSTAT[p.statut][0]]));
+  d.publications.filter(p => m(p.titre) || Object.values(p.textes || {}).some(m)).slice(0, 6).forEach(p => r.push([`#/publication/${p.id}`, 'send', p.titre, 'Publication · ' + (aLaMain(p) ? MAIN : PSTAT[p.statut])[0]]));
   if (com) d.campagnes.filter(c => m(c.nom)).forEach(c => r.push([`#/campagne/${c.id}`, 'flag', c.nom, 'Campagne']));
   d.medias.filter(x => m(x.titre) || m(x.name) || (x.tags || []).some(m)).slice(0, 5).forEach(x => r.push([`#/medias`, 'image', x.titre || x.name, 'Média · ' + marque(x.marque).nom, x.id]));
   if (com) d.contacts.filter(c => m(c.media) || m(c.nom)).slice(0, 4).forEach(c => r.push(['#/presse', 'news', c.media, 'Contact presse' + (c.nom ? ' · ' + c.nom : '')]));
