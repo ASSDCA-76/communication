@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 36.3;
+const APP_VERSION = 36.4;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -524,7 +524,7 @@ const pst = k => pill(PSTAT[k] || PSTAT.idee);
 const surFb = p => !!(p.fb && p.fb.id) || (!!p.env && !p.env.retrait);
 const aLaMain = p => p.statut === 'prog' && !surFb(p);
 const MAIN = ['À publier à la main', '#93370D', '#FEF3DC'];
-const pstp = p => p.statut === 'prog' && p.env && !p.env.retrait && ['refus', 'erreur'].includes(p.env.etat) ? pill(['Non partie', '#B42318', '#FDECEA']) : aLaMain(p) ? pill(MAIN) : pst(p.statut);
+const pstp = p => p.statut === 'prog' && envParue(p) ? pill(['Parue', '#067647', '#E3F4EA']) : p.statut === 'prog' && p.env && !p.env.retrait && ['refus', 'erreur'].includes(p.env.etat) ? pill(['Non partie', '#B42318', '#FDECEA']) : aLaMain(p) ? pill(MAIN) : pst(p.statut);
 const empty = t => `<div class="empty">${t}</div>`;
 const opts = (list, sel) => list.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(sel) ? ' selected' : ''}>${esc(l)}</option>`).join('');
 const marqueOpts = sel => opts(D().reglages.marques.map(m => [m.id, m.nom]), sel);
@@ -2060,7 +2060,7 @@ async function relayApply(r) {
     Object.assign(m, { etat: et, envois: r.droits && typeof r.droits === 'object' ? { fb: r.droits.fb === true, ig: r.droits.ig === true } : {}, relais: r.date, relaisFin: r.fin && !isNaN(new Date(r.fin)) ? r.fin : '' });
     if (Object.values(et).some(e => e.ok === r.date)) { m.derniere = r.date; m.par = 'le relais'; }
     mergeFollowers(d, snaps); mergePageStats(d, pst);
-  }, `a intégré les données du relais (${pairs.length} publication${pairs.length > 1 ? 's' : ''})`, { lenient: true });
+  }, r.rapide ? null : `a intégré les données du relais (${pairs.length} publication${pairs.length > 1 ? 's' : ''})`, { lenient: true });
   S.metaNouv = (await importPosts(fb, ig, true)).n;
   return pairs.length;
 }
@@ -2425,6 +2425,8 @@ const envDroits = () => { const m = D().reglages.meta || {}; return relaisOn() &
 const envCompte = k => { const l = linkedPages().find(x => 'fb_' + x.pageId === k || 'ig_' + x.igId === k) || {}; return k.startsWith('ig_') ? '@' + (l.igUser || 'Instagram') : l.pageName || 'Page Facebook'; };
 const envActif = p => !!p.env && !p.env.retrait && ['depot', 'attente', 'programme'].includes(p.env.etat);
 const ENV = { depot: ['En attente du relais', '#B54708'], attente: ['En attente du relais', '#B54708'], encours: ['Envoi en cours', '#B54708'], programme: ['Programmée', '#6941C6'], publie: ['Publiée', '#067647'], retire: ['Retirée', '#475467'], refus: ['Refusée par le relais', '#B42318'], erreur: ['Non partie', '#B42318'], verifier: ['À vérifier sur la Page', '#B42318'] };
+// Facebook publie à l'heure prévue : l'application l'annonce sans attendre la confirmation du relais
+const envParue = p => !!p.env && !p.env.retrait && p.env.etat === 'programme' && p.env.quand && Date.now() > new Date(p.env.quand).getTime() + 2 * 60000;
 const emailDe = id => ((person(id) || {}).email || '').toLowerCase();
 const envApprob = mq => { const ap = approvers(mq); return (ap.length ? ap : D().personnes.filter(x => x.role === 'admin' || x.role === 'com').map(x => x.id)).map(emailDe).filter(Boolean); };
 const envPeut = mq => DEMO || envApprob(mq).includes(S.user.email);
@@ -2461,7 +2463,7 @@ async function envDepose(p, plan, approb) {
   return { n, etat: 'depot', le: new Date().toISOString(), par: S.user.nom, quand: plan.quand, comptes: Object.fromEntries(plan.fb.map(x => ['fb_' + x, { etat: 'depot' }]).concat(plan.ig.map(x => ['ig_' + x, { etat: 'depot' }]))) };
 }
 const envRetire = p => store.relayPut(`Envois/${p.env.n}.retrait`, 'retrait', 'text/plain');
-const envQuand = (p, plan) => plan.vite ? 'dès le prochain passage du relais (20 à 40 minutes, entre 7 h et 21 h)' : `le ${fmtD(p.date)} à ${p.heure || '10:00'}`;
+const envQuand = (p, plan) => plan.vite ? 'dès le prochain passage du relais (dans l\'heure, entre 7 h et 21 h)' : `le ${fmtD(p.date)} à ${p.heure || '10:00'}`;
 const envOu = plan => plan.fb.map(x => envCompte('fb_' + x)).concat(plan.ig.map(x => envCompte('ig_' + x))).join(', ');
 function envApprouve(p, plan, appro) {
   toast('Dépôt pour le relais…');
@@ -2499,7 +2501,7 @@ async function envRegles() {
 const envTout = () => envRegles().catch(e => console.warn('[relais] règles', e && (e.code || e.message))).then(() => envSync()).catch(e => console.warn('[relais] suivi', e && (e.code || e.message)));
 function envLignes(p) {
   if (!p.env) return ''; const e = p.env, pb = ['refus', 'erreur'].includes(e.etat) && !e.retrait;
-  return `<div class="envb${pb ? ' ko' : ''}"><b>${e.retrait ? (e.etat === 'retire' ? 'Retirée avant parution' : e.etat === 'erreur' ? 'Retrait non confirmé' : 'Retrait demandé au relais') : 'Publication par le relais'}</b>${Object.entries(e.comptes || {}).map(([k, c]) => { const t = ENV[c.etat] || ENV.verifier; return `<span class="envl">${cchip(k.startsWith('ig_') ? 'instagram' : 'facebook', 16)}<span>${esc(envCompte(k))}${c.msg ? `<small>${esc(c.msg)}</small>` : ''}</span><em style="color:${t[1]}">${t[0]}</em></span>`; }).join('')}${e.msg ? `<small class="envm">${esc(e.msg)}</small>` : ''}${(x => x && !e.retrait ? `<small><b>À publier à la main :</b> ${esc(x)}.</small>` : '')((p.canaux || []).filter(k => !Object.keys(e.comptes || {}).some(c => c.startsWith(k === 'facebook' ? 'fb_' : k === 'instagram' ? 'ig_' : '#'))).map(k => CANAUX[k][0]).join(', '))}${envActif(p) && e.etat !== 'programme' ? '<small>Le relais passe toutes les 20 minutes environ, entre 7 h et 21 h.</small>' : ''}${envActif(p) ? '<small>Pour changer le texte, l\'image ou l\'heure, repassez-la d\'abord en rédaction.</small>' : ''}${pb && envPeut(marque(p.marque)) && envDroits().fb !== undefined && Object.values(e.comptes).some(c => ['erreur', 'refus'].includes(c.etat)) ? `<button class="btn sm p" data-a="envRenvoi" data-id="${p.id}">Renvoyer</button>` : ''}</div>`;
+  return `<div class="envb${pb ? ' ko' : ''}"><b>${e.retrait ? (e.etat === 'retire' ? 'Retirée avant parution' : e.etat === 'erreur' ? 'Retrait non confirmé' : 'Retrait demandé au relais') : 'Publication par le relais'}</b>${Object.entries(e.comptes || {}).map(([k, c]) => { const t = c.etat === 'programme' && envParue(p) ? ['Parue', '#067647'] : ENV[c.etat] || ENV.verifier; return `<span class="envl">${cchip(k.startsWith('ig_') ? 'instagram' : 'facebook', 16)}<span>${esc(envCompte(k))}${c.msg ? `<small>${esc(c.msg)}</small>` : ''}</span><em style="color:${t[1]}">${t[0]}</em></span>`; }).join('')}${e.msg ? `<small class="envm">${esc(e.msg)}</small>` : ''}${(x => x && !e.retrait ? `<small><b>À publier à la main :</b> ${esc(x)}.</small>` : '')((p.canaux || []).filter(k => !Object.keys(e.comptes || {}).some(c => c.startsWith(k === 'facebook' ? 'fb_' : k === 'instagram' ? 'ig_' : '#'))).map(k => CANAUX[k][0]).join(', '))}${envActif(p) && e.etat !== 'programme' ? '<small>Le relais passe environ une fois par heure, entre 7 h et 21 h.</small>' : ''}${envParue(p) ? '<small>L\'heure prévue est passée. Les premiers chiffres arriveront au prochain relevé, dans l\'heure.</small>' : envActif(p) ? '<small>Pour changer le texte, l\'image ou l\'heure, repassez-la d\'abord en rédaction.</small>' : ''}${pb && envPeut(marque(p.marque)) && envDroits().fb !== undefined && Object.values(e.comptes).some(c => ['erreur', 'refus'].includes(c.etat)) ? `<button class="btn sm p" data-a="envRenvoi" data-id="${p.id}">Renvoyer</button>` : ''}</div>`;
 }
 function envBar() {
   if (!isCom()) return ''; const l = D().publications.filter(p => p.env && !p.env.vu && ['refus', 'erreur'].includes(p.env.etat)); if (!l.length) return '';
@@ -3036,7 +3038,7 @@ const A = {
     if (plan && !plan.rien) {
       if (!envPeut(mq)) { toast('Seul un approbateur de la marque peut faire partir une publication.', true); return; }
       choix({ title: 'Approuver la publication', html: `<p><b>${plan.vite ? 'Dès le prochain passage du relais' : esc(fmtLong(p.date)) + ' à ' + esc(p.heure || '10:00')}</b><br>${esc(envOu(plan))}<br>${plan.img ? 'Avec la photo' : 'Sans photo'}${plan.notes.length ? '<br>' + esc(plan.notes.join(' ')) : ''}</p>`, opts: [
-        { l: 'Approuver et publier', d: plan.vite ? 'Elle part dans les 20 à 40 minutes, entre 7 h et 21 h. Aucune connexion à Facebook.' : 'Elle part toute seule, à la date et à l\'heure ci-dessus. Aucune connexion à Facebook.', p: 1, f: () => envApprouve(p, plan, appro) },
+        { l: 'Approuver et publier', d: plan.vite ? 'Elle part dans l\'heure, entre 7 h et 21 h. Aucune connexion à Facebook.' : 'Elle part toute seule, à la date et à l\'heure ci-dessus. Aucune connexion à Facebook.', p: 1, f: () => envApprouve(p, plan, appro) },
         { l: 'Approuver sans publier', d: 'Rien n\'est envoyé. La publication sera à publier à la main.', f: () => valid() }] });
       return;
     }
@@ -3269,7 +3271,7 @@ async function checkUpdate() {
 }
 setInterval(checkUpdate, 300000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkUpdate(); if (S.data && S.loaded) autoMaj(); } });
-setInterval(() => { if (S.data && S.loaded && !document.hidden) autoMaj(); }, 15 * 60000);
+setInterval(() => { if (S.data && S.loaded && !document.hidden) autoMaj(); }, 4 * 60000);
 
 /* ---------- Écrans d'accueil ---------- */
 function loginScreen(err) {
