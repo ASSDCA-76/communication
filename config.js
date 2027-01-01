@@ -11,6 +11,8 @@ window.APP_CONFIG = {
   // Identifiant de l'application Meta (developers.facebook.com) pour les statistiques Facebook et Instagram
   metaAppId: "1712658607057967"
   ,
+  // Programme du relais Facebook et Instagram (identifiant public, sans secret)
+  relaisAppId: "6b195da7-6179-4ea9-984a-8794fe46a607",
   // Administrateurs de secours : toujours administrateurs, même si la liste des personnes est modifiée
   // Suivi des projets : dossier des projets (même bibliothèque SharePoint) et adresse
   projetsDossier: "Direction Générale ASSDCA/Instances/Conseil d'administration/Projets ASSDCA/Projets",

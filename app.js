@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 35;
+const APP_VERSION = 35.1;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -163,6 +163,10 @@ const DemoStore = {
   async grantAccess(email, role) { const db = this.db(); db.acc = (db.acc || [{ id: 'own', roles: ['owner'], nom: 'Utilisateur démo', email: 'demo@assdca.local', type: 'user' }]).filter(a => a.email !== email); db.acc.push({ id: 'a' + uid(), roles: [role], nom: email, email, type: 'user' }); this.put(db); },
   async setRole(id, role) { const db = this.db(); const a = (db.acc || []).find(x => x.id === id); if (a) a.roles = [role]; this.put(db); },
   async revoke(id) { const db = this.db(); db.acc = (db.acc || []).filter(x => x.id !== id); this.put(db); },
+  async relay(etag) { const t = localStorage.getItem('assdca_com_relais'); if (!t) return null; const r = JSON.parse(t); return r.date === etag ? { etag } : { etag: r.date, data: r }; },
+  async relayAccess() { /* rien en démonstration */ },
+  async relayOuvert() { return localStorage.getItem('assdca_com_relaisok') === '1'; },
+  async relayOuvrir() { localStorage.setItem('assdca_com_relaisok', '1'); },
   async getPhoto() { return null; },
   async searchUsers(q) { return (S.data ? S.data.personnes : []).filter(p => p.nom.toLowerCase().includes(q.toLowerCase())).map(p => ({ nom: p.nom, email: p.email || '', fonction: '' })); },
   async backup() { return false; },
@@ -310,6 +314,33 @@ const GraphStore = {
   },
   setRole(id, role) { return this.gf(`/drives/${this.driveId}/items/${this.rootId}/permissions/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ roles: [role] }) }); },
   revoke(id) { return this.gf(`/drives/${this.driveId}/items/${this.rootId}/permissions/${id}`, { method: 'DELETE' }); },
+  // Fichier déposé par le relais Facebook et Instagram ; lecture seule, absent tant que le relais n'est pas installé
+  async relay(etag) {
+    const base = `/drives/${this.driveId}/items/${this.rootId}:/Relais/relais.json`;
+    const it = await this.gf(base, { nullOn404: true, quiet: true });
+    if (!it) return null;
+    if (it.eTag === etag) return { etag };
+    return { etag: it.eTag, data: await (await this.gf(`/drives/${this.driveId}/items/${it.id}/content`, { raw: true, quiet: true })).json() };
+  },
+  // Autorise le programme du relais (identifiant fixe de config.js) à écrire dans le seul dossier « Relais »
+  async relayDossier() { return this.gf(`/drives/${this.driveId}/items/${this.rootId}:/Relais`, { nullOn404: true }); },
+  async relayOuvert(it) {
+    it = it || await this.relayDossier(); if (!it) return false;
+    return (await this.gf(`/drives/${this.driveId}/items/${it.id}/permissions`)).value.some(p => { const a = [p.grantedToV2].concat(p.grantedToIdentitiesV2 || []).map(g => (g || {}).application).filter(Boolean); return (p.roles || []).includes('write') && a.some(x => String(x.id).toLowerCase() === CFG.relaisAppId); });
+  },
+  async relayOuvrir() {
+    const it = await this.relayDossier(); if (!it || !it.folder) throw { msg: 'Le dossier « Relais » est introuvable dans SharePoint.' };
+    if (await this.relayOuvert(it)) return;
+    await this.gf(`/drives/${this.driveId}/items/${it.id}/permissions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ roles: ['write'], grantedToV2: { application: { id: CFG.relaisAppId, displayName: 'Relais Communication' } } }) });
+  },
+  // Le dossier « Relais » a ses propres droits : on y répercute les arrivées et les départs
+  async relayAccess(email, add) {
+    const it = await this.gf(`/drives/${this.driveId}/items/${this.rootId}:/Relais`, { nullOn404: true });
+    if (!it) return;
+    const u = `/drives/${this.driveId}/items/${it.id}`;
+    if (add) { await this.gf(u + '/invite', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ recipients: [{ email }], roles: ['read'], requireSignIn: true, sendInvitation: false }) }); return; }
+    for (const p of (await this.gf(u + '/permissions')).value) { const g = p.grantedToV2 || {}, x = g.user || g.siteUser || {}; if (!p.inheritedFrom && (x.email || '').toLowerCase() === email.toLowerCase()) await this.gf(`${u}/permissions/${p.id}`, { method: 'DELETE' }); }
+  },
   async getPhoto(email) {
     const tok = await this.token(['User.ReadBasic.All'], true);
     const r = await fetch(`${G}/users/${encodeURIComponent(email)}/photos/96x96/$value`, { headers: { Authorization: 'Bearer ' + tok } });
@@ -1715,23 +1746,27 @@ async function fetchAll(days, quiet, etat) {
   return { fb, ig, pages };
 }
 /* État de chaque Page et compte : vert (à jour), orange (à surveiller), rouge (plus de 3 jours) */
-const CAUSES = { acces: 'La dernière personne qui a lancé la mise à jour n\'a pas accès à cette Page dans Facebook.', delie: 'Ce compte Instagram n\'est plus relié à sa Page Facebook, ou n\'a pas été coché à la connexion.', droits: 'Facebook a refusé la lecture : autorisation manquante sur ce compte.', quota: 'Trop de demandes envoyées à Facebook : nouvel essai plus tard.', meta: 'Facebook n\'a pas répondu correctement : nouvel essai à la prochaine mise à jour.' };
+const CAUSES = { absent: 'Cette Page n\'est pas dans les clés du relais : il faut régénérer les clés en la cochant.', acces: 'La dernière personne qui a lancé la mise à jour n\'a pas accès à cette Page dans Facebook.', delie: 'Ce compte Instagram n\'est plus relié à sa Page Facebook, ou n\'a pas été coché à la connexion.', droits: 'Facebook a refusé la lecture : autorisation manquante sur ce compte.', quota: 'Trop de demandes envoyées à Facebook : nouvel essai plus tard.', cle: 'La clé de cette Page n\'est plus valable : il faut la régénérer dans le relais.', meta: 'Facebook n\'a pas répondu correctement : nouvel essai à la prochaine mise à jour.' };
 const causeOf = e => { const c = +(e && e.num) || 0; return [4, 17, 32, 613].includes(c) ? 'quota' : c === 10 || (c >= 200 && c < 300) ? 'droits' : 'meta'; };
 function accList() {
   const m = D().reglages.meta || {}, et = m.etat || {}, now = Date.now(), out = [];
   linkedPages().forEach(l => [['facebook', 'fb_' + l.pageId, l.pageName], l.igId ? ['instagram', 'ig_' + l.igId, '@' + (l.igUser || l.pageName)] : null].filter(Boolean).forEach(([canal, id, nom]) => {
     const e = et[id] || {}, ok = e.ok || (et[id] ? '' : m.derniere) || '', age = ok ? now - new Date(ok).getTime() : Infinity;
     const niv = age > STALE ? 'r' : e.err || age > 24 * 36e5 ? 'o' : 'v';
-    out.push({ canal, id, nom, marque: l.marque, ok, age, niv, cause: e.err ? CAUSES[e.err] || CAUSES.meta : niv === 'v' ? '' : ok ? 'Aucune mise à jour récente : quelqu\'un doit se reconnecter à Facebook.' : 'Jamais mis à jour.' });
+    out.push({ canal, id, nom, marque: l.marque, ok, age, niv, cause: e.err ? CAUSES[e.err] || CAUSES.meta : niv === 'v' ? '' : ok ? (m.relais ? 'Le relais n\'a rien transmis récemment.' : 'Aucune mise à jour récente : quelqu\'un doit se reconnecter à Facebook.') : 'Jamais mis à jour.' });
   }));
   return out;
 }
-const metaDue = () => { const l = accList(); return l.length > 0 && l.some(a => a.age > AUTO_GAP); };
+// Relais en service : il passe quatre fois par jour, personne n'a besoin d'être connecté à Facebook
+const relaisOn = () => { const m = D().reglages.meta || {}; return !!m.relais && Date.now() - new Date(m.relais).getTime() < STALE; };
+const metaDue = () => { const l = accList(); return l.length > 0 && !relaisOn() && l.some(a => a.age > AUTO_GAP); };
 const quand = iso => iso ? new Date(iso).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : 'jamais';
 function metaBar() {
   if (!metaLinked() || !isCom() || S.metaRun) return '';
   const co = !!Meta.tok(), rouges = accList().filter(a => a.niv === 'r');
   const btn = co ? '<button class="btn sm" data-a="metaSync">Mettre à jour</button>' : '<button class="btn sm p" data-a="metaLogin">Se reconnecter</button>';
+  const fin = (D().reglages.meta || {}).relaisFin, j = fin ? Math.ceil((new Date(fin).getTime() - Date.now()) / 864e5) : null;
+  if (isAdmin() && relaisOn() && j != null && j <= 14) return `<div class="gbar info" role="status">${ic('alert', 16)}<span><b>Clés Facebook à renouveler ${j > 0 ? `avant le ${new Date(fin).toLocaleDateString('fr-FR')}` : 'maintenant'}</b> : sans cela, le relais ne pourra plus lire les Pages.</span><a class="btn sm" href="#/parametres/reseaux">Voir l'état</a></div>`;
   if (isAdmin() && rouges.length) return `<div class="gbar" role="status">${ic('alert', 16)}<span><b>${rouges.length} compte${rouges.length > 1 ? 's' : ''} sans mise à jour depuis plus de 3 jours</b> : ${rouges.map(a => esc(a.nom)).join(', ')}.</span><a class="btn sm" href="#/parametres/reseaux">Voir l'état</a>${btn}</div>`;
   if (co || !metaDue() || lsg(AUTO_LATER) === today()) return '';
   return `<div class="gbar info" role="status">${ic('refresh', 16)}<span>Les chiffres Facebook et Instagram ne sont plus à jour. Reconnectez-vous à Facebook pour les actualiser.</span>${btn}<button class="btn sm ghost" data-a="metaLater">Plus tard</button></div>`;
@@ -1763,6 +1798,7 @@ async function insights(id, metrics, token) {
   return out;
 }
 async function postStats(po, token) {
+  if (po.st) return po.st; // déjà lues par le relais
   const s = await postStatsBase(po, token);
   s.format = po.format;
   const ex = {};
@@ -1870,6 +1906,48 @@ async function metaSync(quiet) {
 }
 // Import de l'historique : chaque post absent de l'application devient une publication « Publiée »
 const syncMsg = n => { const nv = S.metaNouv || 0; S.metaNouv = 0; const ech = S.metaEch || 0; S.metaEch = 0; return (n ? `Statistiques mises à jour pour ${n} publication${n > 1 ? 's' : ''}` : 'Statistiques à jour') + (nv ? ` · ${nv} nouvelle${nv > 1 ? 's' : ''} publication${nv > 1 ? 's' : ''} ajoutée${nv > 1 ? 's' : ''} depuis Facebook et Instagram` : '') + (ech ? ` · ${ech} compte${ech > 1 ? 's' : ''} non lu${ech > 1 ? 's' : ''}, voir Paramètres` : ''); };
+/* Relais : un programme hors de l'application lit les Pages et dépose un fichier dans SharePoint ; la première personne qui ouvre l'application l'intègre */
+const lienSur = (u, canal) => { const l = parseLien(u); return !!l && l.canal === canal; };
+function relayPosts(r) {
+  const out = { facebook: [], instagram: [] }, txt = (v, n) => String(v == null ? '' : v).slice(0, n);
+  (Array.isArray(r.posts) ? r.posts : []).forEach(x => {
+    const s = (r.stats || {})[x.id]; if (!s || !out[x.canal] || !x.id || isNaN(new Date(x.date)) || !lienSur(x.permalink, x.canal)) return;
+    const l = linkedPages().find(q => (x.canal === 'facebook' ? 'fb_' + q.pageId : 'ig_' + q.igId) === x.compte); if (!l) return;
+    const num = v => v == null ? null : (+v || 0), det = {}; Object.entries(s.det || {}).forEach(([k, v]) => { if (/^[a-zA-Z]{2,20}$/.test(k)) det[k] = +v || 0; });
+    const format = /^[a-z]{2,12}$/.test(x.format || '') ? x.format : 'texte';
+    out[x.canal].push({ id: txt(x.id, 80), canal: x.canal, compte: x.compte, date: x.date, text: txt(x.text, 70000), permalink: x.permalink, inter: +x.inter || 0, det, format, page: { id: l.pageId, name: l.pageName, lien: l, instagram_business_account: l.igId ? { id: l.igId } : null },
+      st: { postId: txt(x.id, 80), compte: x.compte, det, portee: num(s.portee), interactions: +s.interactions || 0, lien: x.permalink, maj: /^\d{4}-\d\d-\d\d$/.test(s.maj) ? s.maj : today(), format } });
+  });
+  return out;
+}
+async function relayApply(r) {
+  const fait = d => { const a = (d.reglages.meta || {}).relais; return !!a && a >= r.date; };
+  if (!r || r.v !== 1 || isNaN(new Date(r.date)) || new Date(r.date).getTime() > Date.now() + 36e5 || fait(D())) return null;
+  const { facebook: fb, instagram: ig } = relayPosts(r);
+  const pairs = matchAll(D().publications.filter(p => p.statut === 'pub' || (p.statut === 'prog' && p.fb && p.fb.id && p.date <= today())), fb, ig).map(([p, po]) => [p.id, po]);
+  const ids = new Set(linkedPages().flatMap(l => ['fb_' + l.pageId].concat(l.igId ? ['ig_' + l.igId] : []))), garde = o => Object.fromEntries(Object.entries(o || {}).filter(([k, v]) => ids.has(k) && v && typeof v === 'object'));
+  const jour = k => /^\d{4}-\d\d-\d\d$/.test(k);
+  const snaps = (r.abonnes || []).filter(a => a && ids.has(a.id) && jour(a.date) && a.n >= 0), pst = r.profils ? { flux: garde(r.profils.flux), demo: garde(r.profils.demo), profil: garde(r.profils.profil) } : null;
+  await mutate(d => {
+    if (fait(d)) return;
+    pairs.forEach(([id, po]) => { const p = d.publications.find(x => x.id === id); if (p) { applyStats(p, po.canal, po.st); if (p.statut === 'prog') p.statut = 'pub'; } });
+    const m = d.reglages.meta = Object.assign({}, d.reglages.meta), av = m.etat || {}, leg = m.derniere || '', et = {};
+    ids.forEach(id => { const e = (r.etat || {})[id]; et[id] = e && e.ok ? { ok: r.date } : { ok: av[id] ? av[id].ok || '' : leg, err: e ? (CAUSES[e.err] ? e.err : 'meta') : 'absent', essai: r.date }; });
+    Object.assign(m, { etat: et, relais: r.date, relaisFin: r.fin && !isNaN(new Date(r.fin)) ? r.fin : '' });
+    if (Object.values(et).some(e => e.ok === r.date)) { m.derniere = r.date; m.par = 'le relais'; }
+    mergeFollowers(d, snaps); mergePageStats(d, pst);
+  }, `a intégré les données du relais (${pairs.length} publication${pairs.length > 1 ? 's' : ''})`, { lenient: true });
+  S.metaNouv = (await importPosts(fb, ig, true)).n;
+  return pairs.length;
+}
+async function relayQuiet() {
+  if (S.relRun || S.metaRun || !metaLinked() || !isCom() || editing()) return false;
+  S.relRun = true;
+  try { const f = await store.relay(S.relTag); if (!f) return false; if (!f.data) return true; const n = await relayApply(f.data); S.relTag = f.etag; if (n != null) { const nv = S.metaNouv || 0; S.metaNouv = 0; render(); if (nv) toast(`${nv} nouvelle${nv > 1 ? 's' : ''} publication${nv > 1 ? 's' : ''} ajoutée${nv > 1 ? 's' : ''} depuis Facebook et Instagram`); } return true; }
+  catch (e) { console.warn('[relais]', e && (e.code || e.message)); return false; }
+  finally { S.relRun = false; }
+}
+const autoMaj = () => relayQuiet().then(() => metaQuiet());
 // En arrière-plan, avec la connexion Facebook déjà active (jamais de passage par Facebook en cours de travail)
 function metaQuiet() {
   if (S.metaRun || !Meta.on() || !metaLinked() || !isCom() || !Meta.tok()) return;
@@ -1903,6 +1981,7 @@ async function importPosts(fb, ig, auto, unSeul) {
   const titre = t => { const l = String(t || '').split('\n').map(x => x.trim()).find(Boolean) || ''; return l ? (l.length > 70 ? l.slice(0, 67).replace(/\s+\S*$/, '') + '…' : l) : ''; };
   await mutate(d => {
     groups.forEach(g => {
+      if (g.some(x => d.publications.some(p => (p.postIds || {})[x.canal] === x.id))) return; // ajouté entre-temps par quelqu'un d'autre
       const dt = new Date(g[0].date);
       const p = { id: uid(), titre: titre(g[0].text) || `Publication ${g.map(x => CANAUX[x.canal][0]).join(' et ')} du ${fmtD(localDay(g[0].date))}`, marque: g[0].page.lien.marque || 'assdca', statut: 'pub', canaux: g.map(x => x.canal), cibles: g.map(x => 'c:' + x.compte), date: isoDay(dt), heure: `${pad(dt.getHours())}:${pad(dt.getMinutes())}`, redacteur: '', campagne: '', demande: '', textes: Object.fromEntries(g.map(x => [x.canal, x.text])), medias: [], checklist: {}, comments: [], importe: true, creeLe: today(), creePar: S.user.nom };
       g.forEach(x => applyStats(p, x.canal, stats.get(x.id)));
@@ -2061,6 +2140,11 @@ const metaActions = {
   metaLater: () => { lss(AUTO_LATER, today()); render(); },
   pubLien: () => formLien(),
   metaDiag: () => { if (!Meta.tok()) { Meta.login(); return; } act(async () => { try { showDiag(await metaDiag()); } catch (e) { throw metaErr(e); } }); },
+  relaisOuvrir: () => {
+    if (!isAdmin() || !CFG.relaisAppId) return;
+    if (!confirm('Autoriser le relais à écrire dans le dossier SharePoint « Relais », et uniquement dans ce dossier ?')) return;
+    act(async () => { try { await store.relayOuvrir(); S.relOuv = true; } catch (e) { throw e.msg && !e.code ? e : { msg: `Microsoft a refusé l'autorisation (code ${e.code || '?'}${e.msg ? ' : ' + String(e.msg).slice(0, 140) : ''}).` }; } }, 'Relais autorisé : vous pouvez lancer l\'essai');
+  },
   metaLogout: () => { Meta.logout(); render(); toast('Facebook déconnecté de cet appareil'); },
   metaPage: () => act(async () => { try { await choosePage(); } catch (e) { throw metaErr(e); } }, 'Pages Facebook enregistrées'),
   metaImport: () => { if (!Meta.tok()) { Meta.login(); return; } openForm({ title: 'Importer l\'historique Facebook et Instagram', submit: 'Importer', fields: [{ n: 'y', l: 'Période', t: 'select', o: [['1', '12 derniers mois'], ['2', '2 dernières années'], ['3', '3 dernières années']], full: 1 }, { n: 'x', t: 'info', html: '<p class="muted" style="margin:0;font-size:13px">Les posts déjà présents dans l\'application ne seront pas dupliqués. Facebook ne fournit plus toujours le nombre de personnes touchées pour les posts de plus de deux ans : seules les interactions remontent alors.</p>' }], values: { y: '2' }, onSubmit: v => act(async () => { try { S.metaRes = (await metaImport(+v.y)).n; } catch (e) { throw metaErr(e); } }).then(() => { if (S.metaRes != null) toast(S.metaRes ? `${S.metaRes} publication${S.metaRes > 1 ? 's importées' : ' importée'}, rangées dans la marque de leur Page` : 'Rien à importer : tout est déjà dans l\'application.'); S.metaRes = null; }) }); },
@@ -2072,7 +2156,9 @@ function metaCard() {
   return `<section class="card">${hd('Facebook et Instagram', lp.length || null)}
     <div class="kv"><span>Compte Facebook</span><b>${t ? '<span style="color:#067647">connecté sur cet appareil</span>' : 'non connecté'}</b></div>
     ${accList().map(a => `<div class="row"><span class="dot-e ${a.niv}" role="img" aria-label="${{ v: 'À jour', o: 'À surveiller', r: 'En panne' }[a.niv]}"></span>${cchip(a.canal, 22)}<span class="t"><b>${esc(a.nom)}</b><small>${esc(marque(a.marque).nom)} · ${a.ok ? 'mis à jour le ' + quand(a.ok) : 'jamais mis à jour'}</small>${a.cause ? `<small class="cause ${a.niv}">${esc(a.cause)}</small>` : ''}</span><span class="etat ${a.niv}">${{ v: 'À jour', o: 'À surveiller', r: 'Plus de 3 jours' }[a.niv]}</span></div>`).join('') || '<p class="muted" style="margin:0;font-size:13px">Aucune Page reliée.</p>'}
-    ${[['Historique importé', m.importe ? 'le ' + new Date(m.importe).toLocaleDateString('fr-FR') : 'non'], ['Récupération automatique', 'toutes les 6 h, tant que Facebook est connecté'], ['Dernière récupération', m.derniere ? new Date(m.derniere).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) + (m.par ? ' par ' + esc(m.par) : '') : '—']].map(([a, b]) => `<div class="kv"><span>${a}</span><b>${b}</b></div>`).join('')}
+    ${[['Historique importé', m.importe ? 'le ' + new Date(m.importe).toLocaleDateString('fr-FR') : 'non'], ['Récupération automatique', relaisOn() ? '<span style="color:#067647">par le relais, quatre fois par jour</span>' : m.relais ? '<span style="color:#B42318">relais arrêté depuis le ' + quand(m.relais) + '</span>' : 'toutes les 6 h, tant que Facebook est connecté'], ['Dernière récupération', m.derniere ? new Date(m.derniere).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) + (m.par ? ' par ' + esc(m.par) : '') : '—']].map(([a, b]) => `<div class="kv"><span>${a}</span><b>${b}</b></div>`).join('')}
+    ${relaisOn() ? '<p class="muted" style="margin:0;font-size:13px">Les publications et les statistiques arrivent toutes seules. La connexion à Facebook ne sert plus qu\'à programmer une publication ou à importer des photos.</p>' : ''}
+    ${isAdmin() && CFG.relaisAppId && !m.relais ? `<div class="gbar info note" role="note" style="margin:4px 0">${ic(S.relOuv ? 'check' : 'alert', 16)}<span>${S.relOuv ? '<b>Relais autorisé.</b> Les données arriveront après son premier passage.' : '<b>Relais à autoriser</b> : il pourra déposer les publications et les statistiques dans le dossier SharePoint « Relais », et nulle part ailleurs.'}</span>${S.relOuv ? '' : '<button class="btn sm p" data-a="relaisOuvrir">Autoriser le relais</button>'}</div>` : ''}
     <div class="chips">${t ? `${isAdmin() ? `<button class="btn sm" data-a="metaPage">${lp.length ? 'Choisir les Pages' : 'Relier les Pages'}</button>` : ''}${lp.length ? `<button class="btn sm p" data-a="metaSync">${ic('refresh', 14)}Mettre à jour maintenant</button>${isCom() ? `<button class="btn sm" data-a="metaImport">${ic('download', 14)}Importer l'historique</button>` : ''}` : ''}<button class="btn sm" data-a="metaDiag">Diagnostic</button><button class="btn sm" data-a="metaLogout">Déconnecter</button>` : `<button class="btn sm p" data-a="metaLogin">Connecter Facebook</button>`}${lp.length ? `<button class="btn sm" data-a="pubLien">${ic('link', 14)}Ajouter un post par lien</button>` : ''}</div>
     <p class="muted" style="margin:0;font-size:12.5px">Si une Page manque, reconnectez-vous et cochez-la dans la fenêtre Facebook (« Modifier l'accès »). TikTok reste à saisir à la main.</p></section>`;
 }
@@ -2273,14 +2359,14 @@ function personFormC(p, pre) {
   ], values: p || pre || { role: 'com' }, after: f => { if (!p && !pre) userSearch(f, 'nom'); },
   onDelete: p && p.email !== S.user.email ? () => act(async () => {
     await mutate(d => { d.personnes = d.personnes.filter(x => x.id !== p.id); d.reglages.marques.forEach(m => { m.approbateurs = (m.approbateurs || []).filter(id => id !== p.id); }); }, `a retiré ${p.nom}`);
-    let left = 0; try { for (const g of (await store.listAccess()).filter(g => !g.inherited && g.email === (p.email || '').toLowerCase())) { try { await store.revoke(g.id); } catch (e) { left++; } } } catch (e) { left++; }
+    let left = 0; try { for (const g of (await store.listAccess()).filter(g => !g.inherited && g.email === (p.email || '').toLowerCase())) { try { await store.revoke(g.id); } catch (e) { left++; } } } catch (e) { left++; } try { await store.relayAccess(p.email || '', false); } catch (e) { left++; }
     S.acc = null; toast(left ? `${p.nom} n'a plus accès à l'application. Ses droits sur le dossier SharePoint n'ont pas tous pu être retirés : seul un propriétaire du dossier le peut.` : `${p.nom} n'a plus accès à l'application ni au dossier SharePoint.`, !!left);
   }) : null,
   onSubmit: v => act(async () => {
     const email = v.email.toLowerCase();
     if (!p && D().personnes.some(x => (x.email || '').toLowerCase() === email)) throw { msg: 'Cette personne est déjà dans la liste.' };
     await mutate(d => { if (p) Object.assign(d.personnes.find(x => x.id === p.id), { nom: v.nom, email, role: v.role }); else d.personnes.push({ id: uid(), nom: v.nom, email, role: v.role }); d.demandesAcces = (d.demandesAcces || []).filter(r => r.email !== email); }, `a ${p ? 'modifié' : 'approuvé'} ${v.nom} (${ROLES[v.role][0]})`);
-    if (!p && !DEMO) { try { await store.grantAccess(email, 'write'); S.acc = null; toast(v.nom + ' ajouté(e) : le dossier SharePoint lui est partagé.'); } catch (e) { toast(v.nom + ' ajouté(e), mais le dossier n\'a pas pu lui être partagé : seul un propriétaire du dossier peut le faire.', true); } }
+    if (!p && !DEMO) { try { await store.grantAccess(email, 'write'); store.relayAccess(email, true).catch(() => { /* dossier du relais absent ou non partagé */ }); S.acc = null; toast(v.nom + ' ajouté(e) : le dossier SharePoint lui est partagé.'); } catch (e) { toast(v.nom + ' ajouté(e), mais le dossier n\'a pas pu lui être partagé : seul un propriétaire du dossier peut le faire.', true); } }
   }, p ? 'Enregistré' : (DEMO ? v.nom + ' ajouté(e)' : '')) });
 }
 function contactForm(c) {
@@ -2655,8 +2741,8 @@ async function checkUpdate() {
   }
 }
 setInterval(checkUpdate, 300000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkUpdate(); if (S.data) metaQuiet(); } });
-setInterval(() => { if (S.data && !document.hidden) metaQuiet(); }, 15 * 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkUpdate(); if (S.data && S.loaded) autoMaj(); } });
+setInterval(() => { if (S.data && S.loaded && !document.hidden) autoMaj(); }, 15 * 60000);
 
 /* ---------- Écrans d'accueil ---------- */
 function loginScreen(err) {
@@ -2695,7 +2781,7 @@ async function start() {
     render();
     if (S.metaMsg) toast(S.metaMsg, true);
     if (S.metaJust) { S.metaJust = false; act(async () => { try { if (!linkedPages().length) await choosePage(); if (linkedPages().length) S.metaRes = await metaSync(); } catch (e) { throw metaErr(e); } }).then(() => { if (S.metaRes != null) toast('Facebook connecté · ' + syncMsg(S.metaRes)); S.metaRes = null; }); }
-    else metaQuiet();
+    else autoMaj();
     store.listProjets().then(l => { S.projets = l; }).catch(() => { S.projets = []; });
     if (!DEMO) store.backup({ date: new Date().toISOString(), par: S.user.nom, data: S.data }).catch(() => { /* au prochain passage */ });
   } catch (e) {
