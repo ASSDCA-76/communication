@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 36;
+const APP_VERSION = 36.1;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -1046,6 +1046,11 @@ const bilanCols = y => statYears().filter(x => x <= y).slice(0, 4).reverse().map
 /* Graphique mois par mois : courbe de l'année, année précédente en pointillés gris pour comparer */
 // Échelle lisible : 4 intervalles égaux, pas entier (1, 2, 2,5, 3, 4, 5 × 10ⁿ)
 const niceMax = v => { const raw = Math.max(v, 1) / 4; const p = Math.pow(10, Math.floor(Math.log10(raw))); const step = [1, 2, 2.5, 3, 4, 5, 10].map(k => k * p).find(st => st >= raw && Number.isInteger(st)) || Math.ceil(raw); return step * 4; };
+const SDEF = [
+  ['n', 'Publications', 'send', '#2E5BBA', 'Ce que <b>nous</b> avons publié : le nombre de messages parus. Le même message sur deux Pages peut compter deux fois.'],
+  ['portee', 'Personnes', 'users', '#0E9384', 'Ceux qui ont <b>vu</b> : le nombre de personnes à qui la publication s\'est affichée. Quelqu\'un qui voit trois publications compte trois fois.'],
+  ['inter', 'Interactions', 'chart', '#7A5AF8', 'Ceux qui ont <b>réagi</b> : j\'aime, commentaires et partages, plus les enregistrements sur Instagram.']
+];
 function monthChart(cur, old, y, y0, met) {
   const lastM = y === today().slice(0, 4) ? +today().slice(5, 7) : y > today().slice(0, 4) ? 0 : 12;
   const c = cur.slice(0, lastM);
@@ -1071,7 +1076,7 @@ function monthChart(cur, old, y, y0, met) {
       ${best >= 0 && c[best] ? `<span class="lc-v" style="left:${X(best)}%;top:${Y(c[best])}%">${nf(c[best])}</span>` : ''}
       ${MOIS.map((m, i) => `<div class="lc-h" style="left:${i * 100 / 12}%"><div class="lc-tip"><b>${MOIS_L[i]}</b>${i < lastM ? `<span><i style="background:#2E5BBA"></i>${y} : ${fmt(cur[i])}</span>` : `<span class="muted">${y} : à venir</span>`}${old ? `<span><i style="background:#E8590C"></i>${y0} : ${fmt(old[i])}</span>` : ''}</div></div>`).join('')}
     </div>
-    <div class="lc-x">${MOIS.map(m => `<span>${m}</span>`).join('')}</div>
+    <div class="lc-x">${MOIS.map(m => `<span data-i="${m[0].toUpperCase()}"><em>${m}</em></span>`).join('')}</div>
   </div>
   <div class="lc-leg"><span><i class="ln"></i>${y}</span>${old ? `<span><i class="ln dash"></i>${y0}</span>` : ''}<span class="muted">Survolez un mois pour le détail.</span></div>`;
 }
@@ -1171,7 +1176,8 @@ function vStats() {
   <div class="kpis">${k(cur.n, 'publications parues', cur.n, old.n, 0, ['#2E5BBA', 'send'])}${k(nf(cur.portee), 'personnes touchées', cur.portee, old.portee, 0, ['#0E9384', 'users'])}${k(nf(cur.inter), 'interactions', cur.inter, old.inter, 0, ['#7A5AF8', 'chart'])}${F.actif ? k(pct1(cur.eng), 'taux d\'engagement', cur.eng, old.eng, 0, ['#E8590C', 'flag']) : k(cur.presse, 'retombées presse', cur.presse, old.presse, 0, ['#E8590C', 'news'])}</div>
   ${!cmpOk && old.n + cur.n ? `<div class="notice">${ic('alert', 18)}<span>${old.ok ? `${y} est incomplète dans l'application` : `${y0} est incomplète dans l'application (publications enregistrées à partir du ${fmtD(dataStart())})`} : les évolutions ne sont pas calculées. ${metaLinked() ? '<button class="btn sm" data-a="metaImport">Importer l\'historique sur 2 ou 3 ans</button>' : 'Importez l\'historique Facebook et Instagram pour comparer les années.'}</span></div>` : ''}
   <section class="card">${hd(cmpOk ? `Mois par mois : ${y} et ${y0}` : `Mois par mois : ${y}`, null, null, `<div class="seg" style="min-width:300px">${[['n', 'Publications'], ['portee', 'Personnes'], ['inter', 'Interactions']].map(([a, l]) => `<button class="${met === a ? 'on' : ''}" data-a="smet" data-v="${a}">${l}</button>`).join('')}</div>`)}
-    ${monthChart(cur.mois.map(m => m[met]), cmpOk ? oldFull.mois.map(m => m[met]) : null, y, y0, met)}</section>
+    ${monthChart(cur.mois.map(m => m[met]), cmpOk ? oldFull.mois.map(m => m[met]) : null, y, y0, met)}
+    <div class="sdef"><b>Que veulent dire ces trois chiffres ?</b><div>${SDEF.map(([k, t, i, c, x]) => `<button class="${met === k ? 'on' : ''}" data-a="smet" data-v="${k}" aria-pressed="${met === k}" style="--c:${c}"><span>${ic(i, 16)}${t}</span><small>${x}</small></button>`).join('')}</div><small class="muted">Les résultats sont comptés dans le mois où la publication est parue.</small></div></section>
   <div class="cgrid">${bestTimesCard()}${followersCard()}</div>
   <section class="card">${hd('Bilan annuel comparé', null, null, `<span class="muted" style="font-size:12.5px">${cols.length > 1 ? cols.length + ' années' : 'les années précédentes apparaîtront ici'}</span>`)}<div class="tblw">${bilanTable(cols, true)}</div>${coverNote(cols) ? `<p class="muted" style="margin:0;font-size:12.5px">${coverNote(cols)}</p>` : ''}</section>
   <div class="cgrid">
