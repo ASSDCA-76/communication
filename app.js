@@ -7,7 +7,7 @@
 const CFG = window.APP_CONFIG || {};
 const DEMO = !CFG.clientId;
 const SCOPES = ['User.Read', 'Files.ReadWrite.All'];
-const APP_VERSION = 36.4;
+const APP_VERSION = 36.5;
 const DATA_FILE = 'communication.json';
 
 /* ---------- Référentiels ---------- */
@@ -729,7 +729,7 @@ function vHome() {
   return shell(`
   <div class="pagehd"><div><h1>Bonjour ${esc(prenom)}</h1><p>${esc(fmtLong(today()))}</p></div>${com ? `<button class="btn p" data-a="newPub">${ic('plus', 16)}Nouvelle publication</button>` : ''}</div>
   <div class="kpis">${kpi(mois.length, 'publications parues ce mois', prog.length ? prog.length + ' à paraître cette semaine' : '', '#1C1C68', '#475467', ['#2E5BBA', 'send'])}${kpi(portee ? portee.toLocaleString('fr-FR') : '—', 'personnes touchées ce mois', portee ? '' : 'résultats à récupérer', '#1C1C68', '#475467', ['#0E9384', 'users'])}${kpi(aval.length, com ? 'à valider par vous' : 'à approuver par vous', aval.length ? 'en attente de votre approbation' : 'rien en attente', '#1C1C68', aval.length ? '#B54708' : '#067647', ['#E8590C', 'check'])}${!com ? '' : kpi(bud.prev ? eur(bud.prev - bud.real - bud.eng) : '—', 'de budget ' + y + ' disponible', bud.prev ? `<span class="kbar"><i style="width:${Math.min(100, Math.round((bud.real + bud.eng) * 100 / bud.prev))}%"></i></span>${Math.round((bud.real + bud.eng) * 100 / bud.prev)} % consommé` : 'budget à saisir', '#1C1C68', bud.prev - bud.real - bud.eng < 0 ? '#B42318' : '#475467', ['#7A5AF8', 'euro'])}</div>
-  ${boostAccueil()}
+  ${boostAccueil()}${tkRappel()}
   <div class="hgrid3">
     <section class="card">${hd(com ? 'À valider' : 'À approuver', aval.length, '#B54708')}${aval.slice(0, 3).map(p => pubCard(p, `<button class="btn p sm" data-a="validPub" data-id="${p.id}">Approuver</button><button class="btn sm" data-a="openPub" data-id="${p.id}">Ouvrir</button>`)).join('') || '<p class="muted hempty">Rien à approuver.</p>'}${aval.length > 3 ? '<a href="#/publications" class="more">Tout voir</a>' : ''}</section>
     <section class="card">${hd('En préparation', encours.length, null, '<a href="#/publications" class="more">Publications</a>')}${encours.slice(0, 5).map(p => `<a class="row rowlink" data-a="openPub" data-id="${p.id}"><span class="t"><b>${esc(p.titre)}</b><small>${esc(marque(p.marque).nom)}${p.date ? ' · pour le ' + fmtDs(p.date) : ''}</small></span>${pstp(p)}</a>`).join('') || '<p class="muted hempty">Rien en préparation.</p>'}</section>
@@ -1096,7 +1096,7 @@ function monthChart(cur, old, y, y0, met) {
 function followersCard() {
   const F = statF(), ab = ((D().reglages.meta || {}).abonnes || []);
   if (!ab.length) return '';
-  const cs = allComptes().filter(c => c.meta && (!F.marque || c.marque === F.marque) && (!F.canal || c.canal === F.canal) && (!F.compte || c.id === F.compte.id));
+  const cs = allComptes().filter(c => (c.meta || c.canal === 'tiktok') && (!F.marque || c.marque === F.marque) && (!F.canal || c.canal === F.canal) && (!F.compte || c.id === F.compte.id));
   const rows = cs.map(c => {
     const pts = ab.filter(a => a.id === c.id); if (!pts.length) return '';
     const last = pts[pts.length - 1];
@@ -1182,7 +1182,7 @@ function vStats() {
   const byMq = D().reglages.marques.map(m => ({ m, n: cur.ps.filter(p => p.marque === m.id).length })).filter(x => x.n);
   const k = (v, l, a, b, inv, acc) => kpi(v, l, cmpOk && b ? evoTxt(a, b, inv) + ` <span class="muted" style="font-weight:400">vs ${y0}${aDate ? ' à date' : ''}</span>` : '', '#1C1C68', '#475467', acc);
   return shell(`
-  <div class="pagehd"><div><h1>Statistiques ${y}</h1><p>${F.actif ? esc(statLabel()) + ' · ' : ''}bilan de l'année et comparaison avec ${y0}</p></div><div class="chips">${metaLinked() ? `<span class="autosync" title="Les statistiques Facebook et Instagram se mettent à jour seules, au plus toutes les 6 heures">${ic('refresh', 14)}${S.metaRun ? 'Mise à jour en cours…' : (D().reglages.meta || {}).derniere ? 'Mis à jour automatiquement le ' + new Date(D().reglages.meta.derniere).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : 'Mise à jour automatique'}</span>` : ''}<a class="btn p" href="#/bilan">${ic('file', 15)}Bilan détaillé</a><select class="fsel" data-f="san" aria-label="Année">${opts(years.map(x => [x, x]), y)}</select></div></div>
+  <div class="pagehd"><div><h1>Statistiques ${y}</h1><p>${F.actif ? esc(statLabel()) + ' · ' : ''}bilan de l'année et comparaison avec ${y0}</p></div><div class="chips">${metaLinked() ? `<span class="autosync" title="Les statistiques Facebook et Instagram se mettent à jour seules, au plus toutes les 6 heures">${ic('refresh', 14)}${S.metaRun ? 'Mise à jour en cours…' : (D().reglages.meta || {}).derniere ? 'Mis à jour automatiquement le ' + new Date(D().reglages.meta.derniere).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : 'Mise à jour automatique'}</span>` : ''}${majBouton()}<a class="btn" href="#/tiktok">${cchip('tiktok', 16)}Relevé TikTok</a><a class="btn p" href="#/bilan">${ic('file', 15)}Bilan détaillé</a><select class="fsel" data-f="san" aria-label="Année">${opts(years.map(x => [x, x]), y)}</select></div></div>
   ${janvierNote()}
   ${filtres}
   <div class="kpis">${k(cur.n, 'publications parues', cur.n, old.n, 0, ['#2E5BBA', 'send'])}${k(nf(cur.portee), 'personnes touchées', cur.portee, old.portee, 0, ['#0E9384', 'users'])}${k(nf(cur.inter), 'interactions', cur.inter, old.inter, 0, ['#7A5AF8', 'chart'])}${F.actif ? k(pct1(cur.eng), 'taux d\'engagement', cur.eng, old.eng, 0, ['#E8590C', 'flag']) : k(cur.presse, 'retombées presse', cur.presse, old.presse, 0, ['#E8590C', 'news'])}</div>
@@ -1197,7 +1197,7 @@ function vStats() {
     <section class="card">${hd('Par marque')}${byMq.map(x => `<div class="obj"><div class="hd2"><span>${esc(x.m.nom)}</span><b>${x.n}</b></div>${bar(x.n * 100 / cur.n, x.m.couleur)}</div>`).join('') || '<p class="muted hempty">—</p>'}</section>
     <section class="card">${hd('Publications les plus engageantes')}${top.map(p => `<a class="row rowlink" data-a="openPub" data-id="${p.id}"><span class="cns">${(p.canaux || []).slice(0, 2).map(k => cchip(k, 18)).join('')}</span><span class="t"><b>${esc(p.titre)}</b><small>${fmtD(p.date)}</small></span><b>${nf(statVal(p, 'interactions'))}</b></a>`).join('') || '<p class="muted hempty">Saisissez ou récupérez les résultats des publications parues pour voir ce classement.</p>'}</section>
   </div>
-  <p class="muted" style="margin:0;font-size:12.5px">${Meta.on() ? 'Facebook et Instagram : chiffres récupérés automatiquement. TikTok et les autres canaux : à saisir sur chaque publication (« Saisir les résultats »).' : 'Les chiffres des réseaux sociaux se saisissent sur chaque publication (« Saisir les résultats »).'}</p>`, '<b>Statistiques</b>');
+  <p class="muted" style="margin:0;font-size:12.5px">${Meta.on() ? 'Facebook et Instagram : chiffres récupérés automatiquement. TikTok : à saisir une fois par mois dans « Relevé TikTok ». Autres canaux : sur chaque publication (« Saisir les résultats »).' : 'Les chiffres des réseaux sociaux se saisissent sur chaque publication (« Saisir les résultats »).'}</p>`, '<b>Statistiques</b>');
 }
 /* ---------- Budget ---------- */
 function vBudget() {
@@ -2517,6 +2517,20 @@ Object.assign(metaActions, {
   }
 });
 
+/* Mise à jour à la demande : l'application dépose un signal, Power Automate réveille le relais */
+const MAJ_ACTIF = false; // affiché une fois l'automatisme Power Automate en service
+const majBouton = () => MAJ_ACTIF && relaisOn() && isCom() && envDroits().fb !== undefined ? `<button class="btn" data-a="majStats"${S.majA ? ' disabled' : ''}>${ic('refresh', 15)}${S.majA ? 'Mise à jour demandée…' : 'Mettre à jour'}</button>` : '';
+async function majStats() {
+  if (S.majA) return; const avant = (D().reglages.meta || {}).relais || '';
+  if (Date.now() - new Date(avant || 0) < 3 * 60000) { toast('Les chiffres datent de moins de trois minutes.'); return; }
+  S.majA = Date.now(); render();
+  try { await store.relayPut(`Envois/maj-${Date.now().toString(36)}.maj`, 'maj', 'text/plain'); toast('Mise à jour demandée : les chiffres arrivent dans quelques minutes'); }
+  catch (e) { S.majA = 0; render(); toast('La demande n\'est pas partie. Réessayez dans un instant.', true); return; }
+  const fin = ok => { S.majA = 0; if (!editing()) render(); toast(ok ? 'Chiffres à jour' : 'Le relevé prend plus de temps que prévu : il arrivera tout seul.'); };
+  const voir = async n => { await relayQuiet(); if (((D().reglages.meta || {}).relais || '') > avant) { await envSync().catch(() => {}); fin(true); } else if (n >= 20) fin(false); else setTimeout(() => voir(n + 1), 30000); };
+  setTimeout(() => voir(0), 45000);
+}
+
 /* ---------- Aide à la rédaction : quelques questions, trois textes composés avec les mots saisis, et une demande prête à coller dans une IA ---------- */
 const AIDE_T = {
   evt: ['Un événement', ['✨ Une belle date à noter !', '📣 À noter dans votre agenda', '📣 Bloquez la date !'], 'venir'],
@@ -2656,7 +2670,8 @@ function apercuOuvre(p) {
 /* ---------- Boost d'une publication : demande, accord obligatoire, lancement sur Facebook, suivi du budget ----------
    Aucun paiement ni aucune carte dans l'application : le règlement se fait chez Meta. */
 const eurc = v => (Math.round(v * 100) / 100).toLocaleString('fr-FR', { minimumFractionDigits: Math.round(v * 100) % 100 ? 2 : 0, maximumFractionDigits: 2 }) + ' €';
-const BOOST_ACTIF = false; // affiché seulement après accord du président
+const BOOST_ACTIF = true;
+const BOOST_LANCER = false; // ouvert quand le compte publicitaire de l'association sera prêt
 const BOOST = { max: 30, mois: 100 };
 const boostR = () => Object.assign({}, BOOST, D().reglages.boost || {});
 const BSTAT = { demande: ['Accord demandé', '#B54708', '#FEF0E1'], accord: ['Accordé, à lancer', '#1D4ED8', '#E6EEFC'], lance: ['En cours', '#6941C6', '#F0EBFC'], fini: ['Terminé', '#067647', '#E3F4EA'], refus: ['Refusé', '#B42318', '#FDECEA'] };
@@ -2668,7 +2683,7 @@ const boostMois = (mk, sauf) => boostTous().filter(x => boostPris(x.b) && x.b.id
 const boostPresident = () => (D().personnes.find(x => (CFG.admins || []).map(m => m.toLowerCase()).includes((x.email || '').toLowerCase())) || {}).id;
 const boostHors = b => +b.montant > boostR().max || boostMois(monthKey(b.debut), b.id) + +b.montant > boostR().mois;
 // Accord du responsable désigné, et celui du président en plus au-delà des limites
-const boostVeut = b => [...new Set([boostR().accord, boostHors(b) ? boostPresident() : ''].filter(Boolean))];
+const boostVeut = b => [...new Set([person(boostR().accord) ? boostR().accord : 'adesigner', boostHors(b) ? boostPresident() : ''].filter(Boolean))];
 const boostAttend = b => boostVeut(b).filter(id => !(b.accords || []).some(a => a.par === id));
 const boostMoi = b => b.etat === 'demande' && !!me() && boostAttend(b).includes(me().id);
 const boostPages = p => { const l = (p.fb && p.fb.posts || []).map(x => [x.pageId, String(x.id).includes('_') ? x.id : x.pageId + '_' + x.id]); const u = (p.postIds || {}).facebook; if (u && !l.some(x => x[1] === u)) l.push([String(u).split('_')[0], u]); return l.map(([pg, id]) => ({ pg, id, nom: (linkedPages().find(x => x.pageId === pg) || {}).pageName || 'Page Facebook' })); };
@@ -2686,9 +2701,9 @@ function boostCarte(p) {
   if (!BOOST_ACTIF) return '';
   const l = p.boosts || []; if (!l.length && !boostPeut(p)) return '';
   const actif = l.some(b => ['demande', 'accord', 'lance'].includes(b.etat));
-  return `<section class="card bcar">${hd('Boost Facebook')}${l.slice().reverse().map(b => `<div class="bitem">${boostDetail(b)}<div class="chips">${pill(BSTAT[b.etat])}${b.etat === 'demande' ? `<span class="muted" style="font-size:13px">En attente de ${esc(boostAttend(b).map(pname).join(' et ') || 'la personne à désigner dans les paramètres')}</span>` : ''}${(b.accords || []).length && b.etat !== 'demande' ? `<span class="muted" style="font-size:13px">Accord : ${esc(b.accords.map(a => pname(a.par)).join(', '))}</span>` : ''}</div>
+  return `<section class="card bcar">${hd('Boost Facebook')}${l.slice().reverse().map(b => `<div class="bitem">${boostDetail(b)}<div class="chips">${pill(BSTAT[b.etat])}${b.etat === 'demande' ? `<span class="muted" style="font-size:13px">En attente de ${esc(boostAttend(b).map(i => pname(i) || 'la personne à désigner dans les paramètres').join(' et '))}</span>` : ''}${(b.accords || []).length && b.etat !== 'demande' ? `<span class="muted" style="font-size:13px">Accord : ${esc(b.accords.map(a => pname(a.par)).join(', '))}</span>` : ''}</div>
     ${b.motif ? `<p class="bmot"><b>Motif :</b> ${esc(b.motif)}</p>` : ''}${boostMoi(b) ? `<div class="chips"><button class="btn p" data-a="boostVoir" data-id="${p.id}" data-b="${b.id}">${ic('check', 15)}Examiner la demande</button></div>` : ''}
-    ${b.etat === 'accord' && isCom() ? `<div class="chips"><button class="btn p" data-a="boostLancer" data-id="${p.id}" data-b="${b.id}">${ic('send', 15)}Lancer sur Facebook</button></div>` : ''}${b.etat === 'lance' && isCom() ? `<div class="chips"><button class="btn" data-a="boostFin" data-id="${p.id}" data-b="${b.id}">${ic('chart', 15)}Saisir le résultat</button></div>` : ''}
+    ${b.etat === 'accord' && isCom() && !BOOST_LANCER ? '<p class="muted" style="margin:0;font-size:13.5px">Accordé. Le lancement sera ouvert dès que le compte publicitaire de l\'association sera prêt. N\'utilisez pas votre carte personnelle.</p>' : ''}${b.etat === 'accord' && isCom() && BOOST_LANCER ? `<div class="chips"><button class="btn p" data-a="boostLancer" data-id="${p.id}" data-b="${b.id}">${ic('send', 15)}Lancer sur Facebook</button></div>` : ''}${b.etat === 'lance' && isCom() ? `<div class="chips"><button class="btn" data-a="boostFin" data-id="${p.id}" data-b="${b.id}">${ic('chart', 15)}Saisir le résultat</button></div>` : ''}
     ${b.etat === 'fini' ? `<div class="bres"><div><b>${nf(b.vues || 0)}</b><span>personnes en plus</span></div><div><b>${nf(b.reac || 0)}</b><span>réactions en plus</span></div><div><b>${b.vues ? eurc(boostCout(b) * 100 / b.vues) : '—'}</b><span>pour 100 personnes</span></div></div>` : ''}</div>`).join('')}
     ${!actif && boostPeut(p) ? `<p class="muted" style="margin:0;font-size:13.5px">Montrez cette publication à plus de monde autour de vous, contre quelques euros.</p><button class="btn p" data-a="boostDem" data-id="${p.id}">${ic('spark', 16)}Demander un boost</button>` : ''}</section>`;
 }
@@ -2725,7 +2740,7 @@ function boostDem(p) {
   dlg.addEventListener('input', e => { if ('bm' in e.target.dataset) { a.montant = Math.max(0, Math.min(500, Math.round(+e.target.value || 0))); maj(); } });
   dlg.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; const k = b.dataset.bk;
     if (k) { a[k] = ['but'].includes(k) ? b.dataset.v : +b.dataset.v; dlg.querySelectorAll(`[data-bk="${k}"]`).forEach(x => x.classList.toggle('on', x === b)); if (k === 'montant') { const au = dlg.querySelector('.bautre'); au.hidden = b.dataset.v !== ''; if (!au.hidden) { a.montant = +au.querySelector('input').value || 0; au.querySelector('input').focus(); } } maj(); return; }
-    if (!('go' in b.dataset)) return; const pg = pgs[a.page];
+    if (!('go' in b.dataset)) return; if (!person(boostR().accord)) { toast('La personne qui donne l\'accord n\'est pas encore désignée : voyez avec un administrateur.', true); return; } const pg = pgs[a.page];
     const bo = { id: uid(), page: pg.pg, post: pg.id, nomPage: pg.nom, montant: +a.montant, jours: a.jours, km: a.km, lieu: a.lieu, but: a.but, debut: a.debut, etat: 'demande', par: (me() || {}).id || '', parNom: S.user.nom, le: new Date().toISOString(), accords: [] };
     document.getElementById('modal-root').innerHTML = '';
     act(() => mutate(d => { const x = d.publications.find(y => y.id === p.id); (x.boosts = x.boosts || []).push(bo); }, `a demandé un boost de ${bo.montant} € pour « ${p.titre} »`), 'Demande envoyée').then(() => setTimeout(() => notify(boostVeut(bo), `Boost à accorder : ${bo.montant} €`, pubById(p.id), `${esc(S.user.nom)} demande un boost de <b>${eur(bo.montant)}</b> sur ${bo.jours} jours pour cette publication.`), 1200)); });
@@ -2741,6 +2756,7 @@ function boostVoir(p, b) {
   dlg.querySelector('[data-non]').onclick = () => { const z = dlg.querySelector('.bref'), t = z.querySelector('textarea'); if (z.hidden) { z.hidden = false; t.focus(); dlg.querySelector('[data-non]').textContent = 'Confirmer le refus'; return; } if (!t.value.trim()) { toast('Indiquez le motif du refus.', true); return; } document.getElementById('modal-root').innerHTML = ''; boostMaj(p.id, b.id, x => { if (!boostMoi(x)) throw { msg: 'Cette demande n\'attend plus votre accord.' }; x.etat = 'refus'; x.motif = t.value.trim(); }, `a refusé le boost de « ${p.titre} »`, 'Boost refusé').then(() => setTimeout(() => notify([b.par], 'Boost refusé : ' + p.titre, pubById(p.id), `${esc(S.user.nom)} n'a pas accordé ce boost.`, '<b>Motif :</b> ' + esc(t.value.trim())), 1200)); };
 }
 function boostLancer(p, b) {
+  if (!BOOST_LANCER) return;
   const L = [['Objectif', { voir: 'Plus de vues ou d\'interactions', reagir: 'Plus d\'interactions', message: 'Plus de messages' }[b.but]], ['Zone', `${b.lieu} + ${b.km} km`], ['Durée', `${b.jours} jours`], ['Budget total', eur(b.montant)]];
   const dlg = boostBoite('Lancer le boost sur Facebook', b.nomPage, `<ol class="bet"><li><b>Ouvrez la publication</b><span>Le paiement se fait sur Facebook, avec le compte publicitaire de l'association.</span><a class="btn p" href="${esc(boostLien(b))}" target="_blank" rel="noopener">${ic('link', 15)}Ouvrir sur Facebook</a></li><li><b>Touchez « Booster la publication » et recopiez</b><div class="bcop">${L.map(([k, v]) => `<div class="kv"><span>${k}</span><b>${esc(v)}</b></div>`).join('')}</div></li><li><b>Revenez ici une fois le boost lancé</b><span>La dépense de ${eur(b.montant)} sera ajoutée au budget, au poste « Publicité en ligne ».</span></li></ol><div class="acts"><div><button type="button" class="btn" data-ax>Plus tard</button><button type="button" class="btn p" data-ok>${ic('check', 15)}C'est lancé</button></div></div>`);
   dlg.querySelector('[data-ok]').onclick = () => { document.getElementById('modal-root').innerHTML = ''; boostMaj(p.id, b.id, (x, pu, d) => { if (x.etat !== 'accord') throw { msg: 'Ce boost n\'est plus à lancer.' }; x.etat = 'lance'; x.debut = today(); x.dep = uid(); d.depenses.push({ id: x.dep, libelle: 'Boost Facebook : ' + pu.titre, date: today(), montant: +x.montant, fournisseur: 'Meta', statut: 'commande', poste: d.reglages.postes.some(z => z.id === 'pub') ? 'pub' : d.reglages.postes[0].id, marque: pu.marque, campagne: pu.campagne || '', par: S.user.nom }); }, `a lancé le boost de ${b.montant} € pour « ${p.titre} »`, 'Boost lancé, dépense ajoutée au budget'); };
@@ -2755,6 +2771,106 @@ function boostReglages() {
   openForm({ title: 'Règles des boosts', fields: [{ n: 'accord', l: 'Qui donne l\'accord ?', t: 'select', o: [['', 'À désigner'], ...D().personnes.filter(x => x.role !== 'demandeur').map(x => [x.id, x.nom])], full: 1 }, { n: 'max', l: 'Maximum par boost (€)', t: 'number', req: 1 }, { n: 'mois', l: 'Maximum par mois (€)', t: 'number', req: 1 }, { n: 'x', t: 'info', html: '<p class="muted" style="margin:0;font-size:13.5px">Au-delà de ces montants, l\'accord du président est demandé en plus.</p>' }], values: r, onSubmit: v => act(() => mutate(d => { d.reglages.boost = { accord: v.accord, max: +v.max || 0, mois: +v.mois || 0 }; }, 'a modifié les règles des boosts'), 'Règles enregistrées') });
 }
 const boostParam = adm => { if (!BOOST_ACTIF) return ''; const r = boostR(); return `<section class="card">${hd('Boosts Facebook', null, null, adm ? `<button class="btn sm" data-a="boostReglages">${ic('edit', 14)}</button>` : '')}<div class="kv"><span>Accord obligatoire</span><b>${esc(pname(r.accord) || 'à désigner')}</b></div><div class="kv"><span>Maximum par boost</span><b>${eur(r.max)}</b></div><div class="kv"><span>Maximum par mois</span><b>${eur(r.mois)}</b></div><p class="muted" style="margin:0;font-size:12.5px">Au-delà, l'accord du président est demandé en plus. Aucune carte bancaire n'est enregistrée ici.</p></section>`; };
+
+/* ---------- Relevé TikTok : les chiffres du mois saisis sur un seul écran ----------
+   TikTok ne donne pas accès aux chiffres à un outil interne : le service communication les recopie une fois par mois.
+   Ils rejoignent les statistiques de la publication, comme ceux de Facebook et d'Instagram. */
+const TKF = [['vues', 'Vues', 'eye'], ['jaime', 'J\'aime', 'check'], ['commentaires', 'Commentaires', 'mail'], ['partages', 'Partages', 'send']];
+const tkComptes = () => (D().reglages.comptes || []).filter(c => c.canal === 'tiktok');
+const tkMoisAv = (k, n) => { const d = new Date(+k.slice(0, 4), +k.slice(5, 7) - 1 + n, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
+const tkNom = k => MOIS_L[+k.slice(5) - 1] + ' ' + k.slice(0, 4);
+const tkDe = m => (/^[aeiouéèêh]|^ao/i.test(m) ? 'd\'' : 'de ') + m;
+const tkVideos = k => D().publications.filter(p => p.statut === 'pub' && (p.canaux || []).includes('tiktok') && monthKey(p.date) === k).sort((a, b) => (b.date + (b.heure || '')).localeCompare(a.date + (a.heure || '')));
+const tkSt = p => (p.stats || {}).tiktok || {};
+// Un mois est à relever une fois terminé, tant que personne ne l'a fait après sa fin
+const tkFait = k => { const r = (D().reglages.relevesTk || {})[k]; return !!r && r.le >= tkMoisAv(k, 1) + '-01'; };
+const tkDu = () => { const k = tkMoisAv(today().slice(0, 7), -1); return isCom() && tkComptes().length && !tkFait(k) ? k : ''; };
+const tkS = () => { if (!S.tk) S.tk = { k: tkDu() || (tkVideos(today().slice(0, 7)).length ? today().slice(0, 7) : tkMoisAv(today().slice(0, 7), -1)), v: {}, ab: {} }; return S.tk; };
+const tkVal = (p, f) => { const b = tkS().v[p.id]; if (b && b[f] != null) return b[f]; const s = tkSt(p); return s[f] != null ? s[f] : ''; };
+const tkInter = o => (+o.jaime || 0) + (+o.commentaires || 0) + (+o.partages || 0);
+const tkAb = (id, av) => { const l = ((D().reglages.meta || {}).abonnes || []).filter(a => a.id === id && (!av || a.date < av)); return l.length ? l[l.length - 1] : null; };
+const tkModif = () => Object.values(tkS().v).some(x => Object.keys(x).length) || Object.values(tkS().ab).some(x => x !== '');
+const tkLien = u => { try { const h = new URL(u); return h.protocol === 'https:' && /(^|\.)tiktok\.com$/i.test(h.hostname); } catch (e) { return false; } };
+function tkTotaux(ps) {
+  const val = f => sum(ps, p => +tkVal(p, f) || 0), vues = val('vues'), inter = val('jaime') + val('commentaires') + val('partages');
+  return `${kpi(ps.length, `vidéo${ps.length > 1 ? 's' : ''} parue${ps.length > 1 ? 's' : ''}`, '', '#101828', '#475467', ['#2E5BBA', 'send'])}${kpi(nf(vues), 'vues', '', '#101828', '#475467', ['#0E9384', 'eye'])}${kpi(nf(inter), 'interactions', vues ? pct1(inter * 100 / vues) + ' des vues' : '', '#101828', '#475467', ['#7A5AF8', 'chart'])}`;
+}
+function tkEtat(p) {
+  const n = TKF.filter(([f]) => tkVal(p, f) !== '').length, b = tkS().v[p.id];
+  if (b && Object.keys(b).length) return pill(['À enregistrer', '#B54708', '#FEF0E1']);
+  return n ? pill(['Relevé le ' + fmtDs(tkSt(p).maj || today()), '#067647', '#E3F4EA']) : pill(['À relever', '#475467', '#F2F4F7']);
+}
+function vTiktok() {
+  const cs = tkComptes(), s = tkS(), k = s.k, ps = tkVideos(k), moi = today().slice(0, 7), du = tkDu(), fil = '<a href="#/stats">Statistiques</a> › <b>Relevé TikTok</b>';
+  if (!cs.length) return shell(`<div class="pagehd"><div><h1>Relevé TikTok</h1><p>Les chiffres du mois, sur un seul écran</p></div></div>
+    <section class="card tkvide">${cchip('tiktok', 46)}<h2>Indiquez d'abord votre compte TikTok</h2><p>Il apparaîtra ensuite dans « Où publier », dans les statistiques et dans le bilan.</p><button class="btn p" data-a="tkCompte">${ic('plus', 16)}Ajouter le compte</button></section>`, fil);
+  const fait = (D().reglages.relevesTk || {})[k];
+  return shell(`
+  <div class="pagehd"><div><h1>Relevé TikTok</h1><p>${esc(cs.map(c => c.nom).join(', '))} · les chiffres du mois, sur un seul écran</p></div><div class="chips"><button class="btn" data-a="tkAjout">${ic('plus', 16)}Ajouter une vidéo</button></div></div>
+  <div class="tkmois"><button class="btn" data-a="tkMois" data-v="-1" aria-label="Mois précédent">‹</button><div><b>${esc(tkNom(k))}</b><small>${fait ? `Relevé le ${fmtDs(fait.le)} par ${esc(fait.par)}` : k === moi ? 'Mois en cours' : 'Relevé à faire'}</small></div><button class="btn" data-a="tkMois" data-v="1" aria-label="Mois suivant" ${k >= moi ? 'disabled' : ''}>›</button></div>
+  ${du && du !== k ? `<div class="notice">${ic('alert', 18)}<span>Le relevé ${esc(tkDe(tkNom(du)))} n'est pas fait.</span><button class="btn sm" data-a="tkMois" data-k="${du}">L'ouvrir</button></div>` : ''}
+  <div class="kpis tkk" id="tktot">${tkTotaux(ps)}</div>
+  <details class="tkaide"><summary>${ic('eye', 16)}Où trouver ces chiffres ?</summary><p>Ouvrez TikTok et allez sur votre profil : le nombre de vues est écrit sur chaque vidéo, et le nombre d'abonnés en haut. Touchez une vidéo : les j'aime, les commentaires et les partages sont à droite. Pour 1,2 K, écrivez 1200.</p></details>
+  ${ps.map(p => `<section class="card tkv" data-p="${p.id}"><div class="tkh"><div><b data-a="openPub" data-id="${p.id}">${esc(p.titre)}</b><div class="tkm"><span>${fmtD(p.date)}</span>${mchip(p.marque, 1)}<span data-tke="${p.id}">${tkEtat(p)}</span></div></div>${(p.liens || {}).tiktok && tkLien(p.liens.tiktok) ? `<a class="btn sm" href="${esc(GUARD.safeHref(p.liens.tiktok))}" target="_blank" rel="noopener">${ic('link', 14)}Voir la vidéo</a>` : ''}</div>
+    <div class="tkg">${TKF.map(([f, l]) => `<label>${l}<input type="number" min="0" step="1" inputmode="numeric" placeholder="—" data-tk="${f}" data-id="${p.id}" value="${esc(String(tkVal(p, f)))}"></label>`).join('')}</div></section>`).join('') || `<section class="card tkvide">${ic('image', 30)}<h2>Aucune vidéo TikTok en ${esc(tkNom(k))}</h2><p>Une vidéo publiée directement depuis TikTok n'arrive pas toute seule ici : ajoutez-la en quelques secondes.</p><button class="btn p" data-a="tkAjout">${ic('plus', 16)}Ajouter une vidéo</button></section>`}
+  ${cs.map(c => { const a = tkAb(c.id), v = s.ab[c.id]; return `<section class="card tkab"><div><b>Abonnés aujourd'hui</b><small>${esc(c.nom)}${a ? ` · ${nf(a.n)} le ${fmtDs(a.date)}` : ' · premier relevé'}</small></div><input type="number" min="0" step="1" inputmode="numeric" placeholder="—" aria-label="Abonnés de ${esc(c.nom)}" data-tkab="${c.id}" value="${esc(String(v != null ? v : ''))}"></section>`; }).join('')}
+  <p class="muted tkn">TikTok compte des vues, pas des personnes : une personne qui regarde deux fois compte deux fois. Dans les statistiques, ces vues s'ajoutent aux « personnes touchées ».</p>
+  <div class="tkbar"><span id="tkinf">${tkInfo()}</span><button class="btn p" data-a="tkSave">${ic('check', 16)}Enregistrer le relevé</button></div>`, fil);
+}
+const tkInfo = () => { const r = tkVideos(tkS().k).filter(p => tkVal(p, 'vues') === '').length; return r ? `${r} vidéo${r > 1 ? 's' : ''} encore sans chiffre` : tkModif() ? 'Tout est rempli' : 'Relevé à jour'; };
+function tkSaisie(el) {
+  const s = tkS(), v = el.value.trim() === '' ? '' : String(Math.max(0, Math.round(+el.value || 0)));
+  if (el.dataset.tkab) s.ab[el.dataset.tkab] = v;
+  else { const b = s.v[el.dataset.id] = s.v[el.dataset.id] || {}, p = pubById(el.dataset.id); b[el.dataset.tk] = v; if (p) { const o = tkSt(p)[el.dataset.tk]; if (String(o != null ? o : '') === v) delete b[el.dataset.tk]; const e = document.querySelector(`[data-tke="${CSS.escape(p.id)}"]`); if (e) e.innerHTML = tkEtat(p); } }
+  const t = document.getElementById('tktot'), i = document.getElementById('tkinf'); if (t) t.innerHTML = tkTotaux(tkVideos(s.k)); if (i) i.textContent = tkInfo();
+}
+function tkSave() {
+  const s = tkS(), k = s.k, ps = tkVideos(k), vides = ps.filter(p => tkVal(p, 'vues') === ''), cs = tkComptes();
+  const faire = () => act(async () => {
+    const v = JSON.parse(JSON.stringify(s.v)), ab = Object.assign({}, s.ab), ids = ps.map(p => p.id);
+    await mutate(d => {
+      ids.forEach(id => {
+        const p = d.publications.find(x => x.id === id), b = v[id]; if (!p || !b || !Object.keys(b).length) return;
+        const o = Object.assign({}, (p.stats || {}).tiktok); TKF.forEach(([f]) => { if (b[f] == null) return; if (b[f] === '') delete o[f]; else o[f] = +b[f]; });
+        p.stats = p.stats || {};
+        if (!TKF.some(([f]) => o[f] != null)) delete p.stats.tiktok;
+        else { const c = (p.cibles || []).map(x => x.slice(2)).find(x => cs.some(y => y.id === x)) || cs[0].id; p.stats.tiktok = Object.assign(o, { format: 'video', portee: +o.vues || 0, interactions: tkInter(o), compte: c, maj: today(), saisi: true }); }
+        // L'ancienne saisie globale ne concernait que TikTok : elle est remplacée, pas ajoutée
+        if (p.manuel && (p.canaux || []).every(x => x === 'tiktok' || (['facebook', 'instagram'].includes(x) && p.stats[x]))) delete p.manuel;
+        recalcPub(p);
+      });
+      const sn = Object.entries(ab).filter(([, n]) => n !== '').map(([id, n]) => ({ id, date: today(), n: +n })); if (sn.length) { d.reglages.meta = d.reglages.meta || {}; mergeFollowers(d, sn); }
+      (d.reglages.relevesTk = d.reglages.relevesTk || {})[k] = { le: today(), par: S.user.nom };
+    }, `a fait le relevé TikTok ${tkDe(tkNom(k))}`);
+    S.tk = { k, v: {}, ab: {} };
+  }, 'Relevé enregistré : les statistiques et le bilan sont à jour');
+  if (vides.length) choix({ title: 'Enregistrer le relevé', html: `<p><b>${vides.length} vidéo${vides.length > 1 ? 's n\'ont' : ' n\'a'} pas de nombre de vues.</b><br>${esc(vides.slice(0, 4).map(p => p.titre).join(', '))}</p>`, opts: [{ l: 'Enregistrer quand même', d: 'Vous pourrez compléter plus tard.', p: 1, f: faire }] });
+  else faire();
+}
+function tkAjout(deja) {
+  const s = tkS(), cs = tkComptes(), moi = s.k === today().slice(0, 7), refait = (v, m) => { tkAjout(v); toast(m, true); };
+  openForm({ title: 'Ajouter une vidéo TikTok', submit: 'Ajouter', fields: [{ n: 'titre', l: 'Titre', req: 1, full: 1, ph: 'ex. Une journée avec nos secouristes' }, { n: 'date', l: 'Date de parution', t: 'date', req: 1 }, { n: 'marque', l: 'Activité', t: 'select', o: D().reglages.marques.map(m => [m.id, m.nom]) }, ...(cs.length > 1 ? [{ n: 'cpt', l: 'Compte', t: 'select', o: cs.map(c => [c.id, c.nom]) }] : []), { n: 'lien', l: 'Lien de la vidéo (facultatif)', t: 'url', full: 1, ph: 'https://www.tiktok.com/…' }],
+    values: deja || { date: moi ? today() : s.k + '-01', marque: 'assdca', cpt: cs[0].id }, onSubmit: v => {
+      const lien = (v.lien || '').trim(); if (lien && !tkLien(lien)) { refait(v, 'Ce lien n\'est pas un lien TikTok.'); return; }
+      if (v.date > today()) { refait(v, 'La date de parution est dans le futur.'); return; }
+      const net = u => String(u || '').split('?')[0].replace(/\/$/, ''); if (lien && D().publications.some(p => net((p.liens || {}).tiktok) === net(lien))) { toast('Cette vidéo est déjà dans l\'application.', true); return; }
+      const id = uid(); s.k = v.date.slice(0, 7);
+      act(() => mutate(d => { d.publications.push({ id, titre: v.titre, marque: v.marque, statut: 'pub', canaux: ['tiktok'], cibles: ['c:' + (v.cpt || cs[0].id)], date: v.date, heure: '', redacteur: '', campagne: '', demande: '', textes: { tiktok: '' }, medias: [], checklist: {}, comments: [], approbations: [], liens: lien ? { tiktok: lien } : {}, creePar: S.user.nom }); }, `a ajouté la vidéo TikTok « ${v.titre} »`), 'Vidéo ajoutée');
+    } });
+}
+function tkCompte() {
+  openForm({ title: 'Compte TikTok', submit: 'Ajouter', fields: [{ n: 'nom', l: 'Nom du compte', req: 1, full: 1, ph: '@nom.du.compte' }, { n: 'marque', l: 'Activité principale', t: 'select', o: D().reglages.marques.map(m => [m.id, m.nom]), full: 1 }, { n: 'x', t: 'info', html: '<p class="muted" style="margin:0;font-size:13px">Si le compte sert à toutes les activités, choisissez ASSDCA : l\'activité se précise ensuite sur chaque vidéo.</p>' }], values: { nom: '@assdca.dieppe', marque: 'assdca' }, onSubmit: v => {
+    const nom = '@' + v.nom.trim().replace(/^@+/, '').slice(0, 40); if (!/^@[\w.]{2,}$/.test(nom)) { toast('Ce nom de compte n\'est pas valable.', true); return; }
+    act(() => mutate(d => { const l = d.reglages.comptes = d.reglages.comptes || []; if (!l.some(c => c.canal === 'tiktok' && c.nom.toLowerCase() === nom.toLowerCase())) l.push({ id: 'tiktok_' + uid(), canal: 'tiktok', nom, marque: v.marque }); }, `a ajouté le compte TikTok ${nom}`), 'Compte ajouté');
+  } });
+}
+/* Accueil : rappel une fois le mois terminé */
+function tkRappel() {
+  const k = tkDu(); if (!k) return '';
+  const n = tkVideos(k).length;
+  return `<section class="card tkrap">${cchip('tiktok', 38)}<div><b>Relevé TikTok ${esc(tkDe(tkNom(k)))}</b><small>${n ? `${n} vidéo${n > 1 ? 's' : ''} à relever, quelques minutes suffisent` : 'Ajoutez les vidéos parues, puis leurs chiffres'}</small></div><a class="btn p" href="#/tiktok">Faire le relevé</a></section>`;
+}
+const tkActions = { tkSave, tkAjout: () => tkAjout(), tkCompte, tkMois: el => { const s = tkS(), k = el.dataset.k || tkMoisAv(s.k, +el.dataset.v); const va = () => { S.tk = { k, v: {}, ab: {} }; render(); }; if (tkModif() && !confirm('Des chiffres ne sont pas enregistrés. Changer de mois quand même ?')) return; va(); } };
 
 
 /* ---------- Formulaires ---------- */
@@ -3054,12 +3170,13 @@ const A = {
   backPub: el => { const p = pubById(PID(el));
     if (p.env && p.statut === 'prog' && envActif(p)) { if (confirm('Cette publication est confiée au relais. Elle sera retirée à son prochain passage, si elle n\'est pas déjà parue. Continuer ?')) act(async () => { await envRetire(p); await mutate(d => { const x = d.publications.find(y => y.id === p.id); x.statut = 'redac'; x.approbations = []; delete x.fb; x.env.retrait = true; }, `a repassé « ${p.titre} » en rédaction`); }, 'Repassée en rédaction : retrait demandé au relais'); return; }
     if (p.fb && p.fb.id && p.statut === 'prog' && !confirm('Cette publication est programmée sur Facebook. Elle va être retirée de Facebook si vous êtes connecté ; sinon supprimez-la dans Meta Business Suite. Continuer ?')) return; fbUnschedule(p).then(ok => editPub(p.id, x => { const was = x.statut; x.statut = 'redac'; x.approbations = []; if (was !== 'pub') delete x.fb; }, `a repassé « ${p.titre} » en rédaction`, p.fb && p.fb.id && !ok ? 'Repassée en rédaction : pensez à supprimer le post programmé dans Meta Business Suite' : 'Repassée en rédaction')); },
-  resPub: el => { const p = pubById(PID(el)); const auto = Object.entries(p.stats || {}).map(([k, v]) => `${CANAUX[k][0]} : ${(+v.portee || 0).toLocaleString('fr-FR')} personnes, ${(+v.interactions || 0).toLocaleString('fr-FR')} interactions (récupéré le ${fmtD(v.maj)})`).join('<br>'); openForm({ title: 'Résultats de la publication', fields: [...(auto ? [{ n: 'a', t: 'info', html: `<p style="margin:0;font-size:13px"><b>Récupéré automatiquement</b><br>${auto}</p>` }] : []), { n: 'portee', l: auto ? 'Personnes touchées sur les autres canaux (TikTok, site…)' : 'Personnes touchées (couverture)', t: 'number' }, { n: 'interactions', l: 'Interactions (réactions, commentaires, partages, clics)', t: 'number' }, { n: 'x', t: 'info', html: '<p class="muted" style="margin:0;font-size:13px">Pour les canaux non reliés : chiffres à relever dans TikTok, LinkedIn ou sur le site, quelques jours après la publication.</p>' }], values: p.manuel || {}, onSubmit: v => editPub(p.id, x => { x.manuel = { portee: v.portee, interactions: v.interactions }; recalcPub(x); }, `a saisi les résultats de « ${p.titre} »`, 'Résultats enregistrés') }); },
+  resPub: el => { const p = pubById(PID(el)); const auto = Object.entries(p.stats || {}).map(([k, v]) => `${CANAUX[k][0]} : ${(+v.portee || 0).toLocaleString('fr-FR')} personnes, ${(+v.interactions || 0).toLocaleString('fr-FR')} interactions (${v.saisi ? 'relevé' : 'récupéré'} le ${fmtD(v.maj)})`).join('<br>'); openForm({ title: 'Résultats de la publication', fields: [...(auto ? [{ n: 'a', t: 'info', html: `<p style="margin:0;font-size:13px"><b>Déjà compté</b><br>${auto}</p>` }] : []), { n: 'portee', l: auto ? 'Personnes touchées sur les autres canaux (site, LinkedIn…)' : 'Personnes touchées (couverture)', t: 'number' }, { n: 'interactions', l: 'Interactions (réactions, commentaires, partages, clics)', t: 'number' }, { n: 'x', t: 'info', html: '<p class="muted" style="margin:0;font-size:13px">Pour les canaux non reliés : chiffres à relever sur LinkedIn ou sur le site, quelques jours après la publication. Pour TikTok, utilisez « Relevé TikTok » dans les statistiques.</p>' }], values: p.manuel || {}, onSubmit: v => editPub(p.id, x => { x.manuel = { portee: v.portee, interactions: v.interactions }; recalcPub(x); }, `a saisi les résultats de « ${p.titre} »`, 'Résultats enregistrés') }); },
   delPub: el => { const p = pubById(PID(el)); if (confirm('Supprimer la publication « ' + p.titre + ' » ?')) act(async () => { if (envActif(p)) await envRetire(p); else if (p.fb && p.fb.id && p.statut === 'prog' && !(await fbUnschedule(p))) toast('Pensez à supprimer aussi le post programmé dans Meta Business Suite.', true); await mutate(d => { d.publications = d.publications.filter(x => x.id !== p.id); const ids = ['facebook', 'instagram'].flatMap(k => pubPosts(p, k)); if (ids.length) { d.reglages.meta = d.reglages.meta || {}; d.reglages.meta.ignores = ((d.reglages.meta.ignores || []).concat(ids)).slice(-500); } }, `a supprimé la publication « ${p.titre} »`); go('#/publications'); }, 'Publication supprimée'); },
   pubCanaux: el => { const p = pubById(PID(el)); openForm({ title: 'Où publier', fields: [{ n: 'cibles', l: 'Pages, comptes et supports (Ctrl ou appui long pour en choisir plusieurs)', t: 'multi', o: cibleOpts(), full: 1, req: 1 }], values: { cibles: pubCibles(p) }, onSubmit: v => editPub(p.id, x => { x.cibles = v.cibles; x.canaux = canauxOf(v.cibles); x.textes = x.textes || {}; const src = Object.values(x.textes).find(t => t) || ''; x.canaux.forEach(k => { if (x.textes[k] == null) x.textes[k] = src; }); }, `a changé la diffusion de « ${p.titre} »`) }); },
   editPubMeta: el => { const p = pubById(PID(el)); openForm({ title: 'Diffusion', fields: [{ n: 'marque', l: 'Marque', t: 'select', o: D().reglages.marques.map(m => [m.id, m.nom]) }, { n: 'redacteur', l: 'Rédaction', t: 'select', html: personOpts(p.redacteur, 'Non attribuée') }, { n: 'date', l: 'Date', t: 'date' }, { n: 'heure', l: 'Heure', t: 'time' }, { n: 'campagne', l: 'Campagne', t: 'select', html: campOpts(p.campagne) }, { n: 'theme', l: 'Thème', t: 'select', o: [['', 'Automatique (selon le texte)'], ...D().reglages.themes.map(t => [t.id, t.nom])] }, { n: 'cout', l: 'Coût (€), ex. publicité sponsorisée', t: 'number' }, ...((p.canaux || []).includes('facebook') ? [{ n: 'lfb', l: 'Lien du post Facebook (une fois publié)', t: 'url', full: 1 }] : []), ...((p.canaux || []).includes('instagram') ? [{ n: 'lig', l: 'Lien du post Instagram (une fois publié)', t: 'url', full: 1 }] : [])], values: Object.assign({}, p, { lfb: (p.liens || {}).facebook || '', lig: (p.liens || {}).instagram || '' }), onSubmit: v => editPub(p.id, x => { const { lfb, lig, ...rest } = v; Object.assign(x, rest); x.liens = x.liens || {}; if (lfb !== undefined) x.liens.facebook = lfb; if (lig !== undefined) x.liens.instagram = lig; }, `a modifié la diffusion de « ${p.titre} »`, 'Enregistré') }); },
   copyFrom: el => { const p = pubById(PID(el)), tab = curTab(p); const src = (p.canaux || []).filter(k => k !== tab && ((p.textes || {})[k] || '').trim()); if (!src.length) { toast('Aucun autre canal n\'a encore de texte.', true); return; } openForm({ title: 'Reprendre le texte d\'un autre canal', submit: 'Reprendre', fields: [{ n: 'src', l: 'Canal', t: 'select', o: src.map(k => [k, CANAUX[k][0]]) }], onSubmit: v => editPub(p.id, x => { x.textes[tab] = x.textes[v.src]; }) }); },
   gabarit: el => { const p = pubById(PID(el)), tab = curTab(p); openForm({ title: 'Partir d\'un gabarit', submit: 'Utiliser', fields: [{ n: 'g', l: 'Gabarit', t: 'select', o: [['__marque', 'Modèle ' + marque(p.marque).nom], ...Object.entries(GABARITS).map(([k, v]) => [k, v[0]])] }, { n: 'x', t: 'info', html: '<p class="muted" style="margin:0;font-size:13px">Le texte actuel de ce canal sera remplacé.</p>' }], onSubmit: v => editPub(p.id, x => { x.textes[tab] = v.g === '__marque' ? modeleTexte(x.marque) : GABARITS[v.g][1]; }) }); },
+  majStats: () => majStats(),
   boostDem: el => boostDem(pubById(PID(el))), boostVoir: el => boostVoir(...boostDe(el)), boostLancer: el => boostLancer(...boostDe(el)), boostFin: el => boostFin(...boostDe(el)), boostReglages,
   aide: el => aideOuvre(pubById(PID(el))), apercuMail: el => apercuOuvre(pubById(PID(el))),
   copyText: el => { const p = pubById(PID(el)); copy((p.textes || {})[curTab(p)] || '', 'Texte copié : collez-le dans ' + CANAUX[curTab(p)][0]); },
@@ -3131,7 +3248,7 @@ const closeModal = () => { document.getElementById('modal-root').innerHTML = '';
 
 
 /* ---------- Navigation ---------- */
-const COM_ONLY = ['campagnes', 'campagne', 'presse', 'newsletter', 'stats', 'budget'];
+const COM_ONLY = ['campagnes', 'campagne', 'presse', 'newsletter', 'stats', 'tiktok', 'budget'];
 function parseRoute() {
   const h = location.hash.replace(/^#\/?/, '');
   const [name, id] = h.split('/');
@@ -3169,7 +3286,7 @@ function render() {
   let n = S.route.name;
   if (!isCom() && COM_ONLY.includes(n)) n = 'home';
   if (n === 'parametres' && !isAdmin()) n = 'home';
-  const views = { home: vHome, calendrier: vCalendrier, publications: vPublications, publication: vPublication, medias: vMedias, campagnes: vCampagnes, campagne: vCampagne, presse: vPresse, newsletter: S.route.id ? vNewsletter : vNewsletters, stats: vStats, bilan: vBilan, budget: vBudget, charte: vCharte, parametres: vParametres };
+  const views = { home: vHome, calendrier: vCalendrier, publications: vPublications, publication: vPublication, medias: vMedias, campagnes: vCampagnes, campagne: vCampagne, presse: vPresse, newsletter: S.route.id ? vNewsletter : vNewsletters, stats: vStats, tiktok: vTiktok, bilan: vBilan, budget: vBudget, charte: vCharte, parametres: vParametres };
   const a = document.activeElement;
   const keep = a && a.id === 'q' ? { v: a.value, s: a.selectionStart } : null;
   const y = window.scrollY;
@@ -3194,7 +3311,7 @@ function search(q) {
   box.hidden = false;
 }
 
-Object.assign(A, metaActions);
+Object.assign(A, metaActions, tkActions);
 /* ---------- Événements ---------- */
 document.addEventListener('click', e => {
   const sm = e.target.closest('[data-sm]'); if (sm) S.sel.media = sm.dataset.sm;
@@ -3223,6 +3340,7 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('input', e => {
   if (e.target.id === 'q') search(e.target.value);
+  if (e.target.dataset.tk || e.target.dataset.tkab) tkSaisie(e.target);
   if (e.target.dataset.pt) { const c = e.target.closest('.card').querySelector('.ccount'); if (c) { const lim = CANAUX[e.target.dataset.pt][3]; c.textContent = `${e.target.value.length} caractères${lim ? ' sur ' + lim.toLocaleString('fr-FR') : ''}`; c.style.color = lim && e.target.value.length > lim ? '#B42318' : ''; } }
 });
 document.addEventListener('keydown', e => {
